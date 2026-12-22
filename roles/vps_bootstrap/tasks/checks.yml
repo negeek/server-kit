@@ -1,0 +1,104 @@
+---
+- name: Gather the facts the role needs
+  ansible.builtin.setup:
+    gather_subset: [min]
+  when: ansible_facts.distribution is not defined
+
+- name: Check the server is a recent enough Ubuntu
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.distribution == 'Ubuntu'
+      - ansible_facts.distribution_version is version(vps_bootstrap_min_ubuntu, '>=')
+    fail_msg: >-
+      This role supports Ubuntu {{ vps_bootstrap_min_ubuntu }} or newer. The server runs
+      {{ ansible_facts.distribution }} {{ ansible_facts.distribution_version }}.
+    quiet: true
+
+- name: Find the user Ansible logs in as
+  ansible.builtin.command: id -un
+  become: false
+  changed_when: false
+  check_mode: false
+  register: vps_bootstrap__login_user_result
+
+- name: Remember the login user, and the address and options of the fresh login checks
+  ansible.builtin.set_fact:
+    vps_bootstrap__login_user: "{{ vps_bootstrap__login_user_result.stdout | trim }}"
+    vps_bootstrap__ssh_host: "{{ hostvars[inventory_hostname].ansible_host | default(inventory_hostname) }}"
+    # A new connection each time, with only the given key, and the server's host key already known.
+    vps_bootstrap__ssh_command: >-
+      {{ ['ssh',
+          '-o', 'BatchMode=yes',
+          '-o', 'StrictHostKeyChecking=yes',
+          '-o', 'PreferredAuthentications=publickey',
+          '-o', 'IdentitiesOnly=yes',
+          '-o', 'ControlPath=none',
+          '-o', 'ConnectTimeout=15',
+          '-p', hostvars[inventory_hostname].ansible_port | default(22) | string]
+         + (['-o', 'UserKnownHostsFile=' ~ (vps_bootstrap_known_hosts_file | expanduser)]
+            if vps_bootstrap_known_hosts_file | length > 0 else []) }}
+
+- name: Check the input
+  ansible.builtin.assert:
+    that:
+      - vps_bootstrap_operator_key is match('^(ssh-|ecdsa-|sk-)')
+      - vps_bootstrap_deploy_keys | length > 0
+      - vps_bootstrap_deploy_keys | reject('match', '^(ssh-|ecdsa-|sk-)') | list | length == 0
+      - vps_bootstrap_deploy_user not in ['root', vps_bootstrap__login_user]
+      - vps_bootstrap_app_dirs | map(attribute='path') | reject('match', '^/') | list | length == 0
+      - vps_bootstrap_networks | reject('match', '^[a-zA-Z0-9][a-zA-Z0-9_.-]*$') | list | length == 0
+      - vps_bootstrap_firewall_ports | map('string') | reject('match', '^[0-9]+(/(tcp|udp))?$') | list | length == 0
+      - vps_bootstrap_firewall_rollback_minutes | int > 0
+    fail_msg: >-
+      Check the input: the operator key and every deploy key must be public keys (starting with ssh-, ecdsa-
+      or sk-); the deploy user must not be root or the user Ansible logs in as ({{ vps_bootstrap__login_user }});
+      app folders must be absolute paths; network names may hold letters, digits, dots, dashes and
+      underscores; firewall ports are a number, optionally followed by /tcp or /udp; the rollback timer
+      must be at least one minute.
+    quiet: true
+
+- name: Refuse a root login setting that would lock this run out
+  ansible.builtin.assert:
+    that:
+      - not (vps_bootstrap__login_user == 'root' and vps_bootstrap_permit_root_login == 'no')
+    fail_msg: >-
+      Ansible logs in as root, so PermitRootLogin no would lock it out. First log in as a user with sudo,
+      then set vps_bootstrap_permit_root_login to no.
+    quiet: true
+
+- name: Check the private keys for the fresh login checks exist on the controller
+  ansible.builtin.stat:
+    path: "{{ item | expanduser }}"
+  delegate_to: localhost
+  become: false
+  loop:
+    - "{{ vps_bootstrap_operator_identity_file }}"
+    - "{{ vps_bootstrap_deploy_identity_file }}"
+  register: vps_bootstrap__identity_files
+
+- name: Stop when a private key is missing on the controller
+  ansible.builtin.assert:
+    that:
+      - vps_bootstrap__identity_files.results | rejectattr('stat.exists') | list | length == 0
+    fail_msg: >-
+      These private keys are missing on the controller:
+      {{ vps_bootstrap__identity_files.results | rejectattr('stat.exists') | map(attribute='item') | join(', ') }}
+    quiet: true
+
+- name: Look up the login user's home folder
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ vps_bootstrap__login_user }}"
+
+- name: Read the SSH server's effective settings
+  ansible.builtin.command: /usr/sbin/sshd -T
+  changed_when: false
+  check_mode: false
+  register: vps_bootstrap__sshd_before
+
+- name: Remember the login user's home and the ports SSH listens on
+  ansible.builtin.set_fact:
+    vps_bootstrap__login_home: "{{ ansible_facts.getent_passwd[vps_bootstrap__login_user][4] }}"
+    vps_bootstrap__ssh_ports: >-
+      {{ vps_bootstrap__sshd_before.stdout_lines | select('match', '^port ') | map('split', ' ') | map('last')
+         | unique | list }}

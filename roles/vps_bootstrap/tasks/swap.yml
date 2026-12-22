@@ -1,0 +1,88 @@
+---
+# Swap is added only when the server has none. Swap that exists, of any size, is never changed.
+
+- name: Read the active swap
+  ansible.builtin.command: swapon --show --noheadings
+  changed_when: false
+  check_mode: false
+  register: vps_bootstrap__swap_active
+
+- name: Add a swap file, because the server has no swap
+  when: vps_bootstrap__swap_active.stdout | trim | length == 0
+  block:
+    - name: Read the free space where the swap file goes
+      ansible.builtin.command:
+        argv: [df, --output=avail, --block-size=1M, "{{ vps_bootstrap_swap_file | dirname }}"]
+      changed_when: false
+      check_mode: false
+      register: vps_bootstrap__swap_disk
+
+    - name: Check the disk keeps at least 1 GB free after the swap file
+      ansible.builtin.assert:
+        that:
+          - vps_bootstrap__swap_disk.stdout_lines | last | trim | int >= vps_bootstrap_swap_size_mb | int + 1024
+        fail_msg: >-
+          A {{ vps_bootstrap_swap_size_mb }} MB swap file needs {{ vps_bootstrap_swap_size_mb | int + 1024 }} MB
+          free, and {{ vps_bootstrap_swap_file | dirname }} has {{ vps_bootstrap__swap_disk.stdout_lines | last | trim }} MB.
+          Lower vps_bootstrap_swap_size_mb, or set it to 0 for no swap.
+        quiet: true
+
+    - name: Reserve the swap file
+      ansible.builtin.command:
+        argv: [fallocate, --length, "{{ vps_bootstrap_swap_size_mb | int }}M", "{{ vps_bootstrap_swap_file }}"]
+        creates: "{{ vps_bootstrap_swap_file }}"
+      register: vps_bootstrap__swap_reserved
+
+    - name: Let only root read the swap file
+      ansible.builtin.file:
+        path: "{{ vps_bootstrap_swap_file }}"
+        owner: root
+        group: root
+        mode: "0600"
+      # In check mode the file is not made, so there is nothing to change.
+      when: not (ansible_check_mode and vps_bootstrap__swap_reserved is changed)
+
+    - name: Read whether the file is already set up as swap
+      ansible.builtin.command:
+        argv: [blkid, --match-tag, TYPE, --output, value, "{{ vps_bootstrap_swap_file }}"]
+      changed_when: false
+      check_mode: false
+      failed_when: false
+      register: vps_bootstrap__swap_type
+
+    - name: Set the file up as swap
+      ansible.builtin.command:
+        argv: [mkswap, "{{ vps_bootstrap_swap_file }}"]
+      changed_when: true
+      when: vps_bootstrap__swap_type.stdout | default('') | trim != 'swap'
+
+    - name: Turn the swap on
+      ansible.builtin.command:
+        argv: [swapon, "{{ vps_bootstrap_swap_file }}"]
+      changed_when: true
+
+    - name: Turn the swap on at boot
+      ansible.builtin.lineinfile:
+        path: /etc/fstab
+        regexp: '^{{ vps_bootstrap_swap_file | regex_escape }}\s'
+        line: "{{ vps_bootstrap_swap_file }} none swap sw 0 0"
+
+    - name: Keep the swappiness setting across reboots
+      ansible.builtin.copy:
+        dest: "{{ vps_bootstrap__swappiness_file }}"
+        content: "vm.swappiness = {{ vps_bootstrap_swappiness | int }}\n"
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Read the current swappiness
+      ansible.builtin.command: sysctl --values vm.swappiness
+      changed_when: false
+      check_mode: false
+      register: vps_bootstrap__swappiness_now
+
+    - name: Set the swappiness now
+      ansible.builtin.command:
+        argv: [sysctl, --write, "vm.swappiness={{ vps_bootstrap_swappiness | int }}"]
+      changed_when: true
+      when: vps_bootstrap__swappiness_now.stdout | trim != vps_bootstrap_swappiness | string

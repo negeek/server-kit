@@ -1,0 +1,99 @@
+---
+# The lock-out safety: fresh logins were proven before this file runs (verify_login.yml). Here the new
+# settings are written with a backup, the SSH server's effective settings are checked before it reloads,
+# fresh logins are proven again after the reload, and the old file is put back if any step fails.
+
+- name: Read the main SSH server settings
+  ansible.builtin.slurp:
+    src: /etc/ssh/sshd_config
+  register: vps_bootstrap__sshd_config
+
+- name: Check the main SSH server settings read the drop-in folder
+  ansible.builtin.assert:
+    that:
+      - >-
+        vps_bootstrap__sshd_config.content | b64decode
+        is search('(?m)^\s*Include\s+/etc/ssh/sshd_config\.d/\*\.conf\s*$')
+    fail_msg: >-
+      /etc/ssh/sshd_config has no "Include /etc/ssh/sshd_config.d/*.conf" line, so the role's settings in
+      {{ vps_bootstrap__sshd_drop_in }} would be ignored. Add that line at the top of the file, then run the
+      role again.
+    quiet: true
+
+- name: Apply the SSH settings, and put the old ones back if anything fails
+  block:
+    - name: Write the SSH settings drop-in, keeping a backup
+      ansible.builtin.template:
+        src: sshd_drop_in.conf.j2
+        dest: "{{ vps_bootstrap__sshd_drop_in }}"
+        owner: root
+        group: root
+        mode: "0644"
+        backup: true
+      register: vps_bootstrap__sshd_drop_in_result
+
+    - name: Check the SSH server's effective settings before reloading it
+      ansible.builtin.command: /usr/sbin/sshd -T
+      changed_when: false
+      register: vps_bootstrap__sshd_after
+      when: not ansible_check_mode
+      failed_when: >-
+        vps_bootstrap__sshd_after.rc != 0
+        or ('permitrootlogin ' ~ vps_bootstrap_permit_root_login) not in vps_bootstrap__sshd_after.stdout_lines
+           and not (vps_bootstrap_permit_root_login == 'prohibit-password'
+                    and 'permitrootlogin without-password' in vps_bootstrap__sshd_after.stdout_lines)
+        or (vps_bootstrap_ssh_key_only | bool
+            and (['pubkeyauthentication yes', 'passwordauthentication no', 'kbdinteractiveauthentication no',
+                  'authenticationmethods publickey'] | difference(vps_bootstrap__sshd_after.stdout_lines)
+                 | length > 0))
+
+    - name: Reload the SSH server
+      ansible.builtin.systemd_service:
+        name: ssh
+        state: reloaded
+      when: vps_bootstrap__sshd_drop_in_result is changed # noqa: no-handler (must run inside this block so the rescue covers it)
+
+    - name: Prove fresh logins still work after the reload
+      ansible.builtin.include_tasks: verify_login.yml
+      when:
+        - vps_bootstrap__sshd_drop_in_result is changed
+        - not ansible_check_mode
+
+  rescue:
+    - name: Note whether the drop-in was written, and its backup
+      ansible.builtin.set_fact:
+        vps_bootstrap__sshd_rewritten: "{{ (vps_bootstrap__sshd_drop_in_result | default({})).changed | default(false) }}"
+        vps_bootstrap__sshd_backup: "{{ (vps_bootstrap__sshd_drop_in_result | default({})).backup_file | default('') }}"
+
+    - name: Put the previous SSH drop-in back
+      ansible.builtin.copy:
+        src: "{{ vps_bootstrap__sshd_backup }}"
+        dest: "{{ vps_bootstrap__sshd_drop_in }}"
+        remote_src: true
+        owner: root
+        group: root
+        mode: "0644"
+      when: vps_bootstrap__sshd_backup | length > 0
+
+    - name: Remove the SSH drop-in the role had just created
+      ansible.builtin.file:
+        path: "{{ vps_bootstrap__sshd_drop_in }}"
+        state: absent
+      when:
+        - vps_bootstrap__sshd_rewritten
+        - vps_bootstrap__sshd_backup | length == 0
+
+    - name: Reload the SSH server with the previous settings
+      ansible.builtin.systemd_service:
+        name: ssh
+        state: reloaded
+      when: vps_bootstrap__sshd_rewritten
+
+    - name: Stop, because the new SSH settings failed a check
+      ansible.builtin.fail:
+        msg: >-
+          The new SSH settings were rolled back, because "{{ ansible_failed_task.name }}" failed:
+          {{ ansible_failed_result.msg | default('') }}
+          {{ ansible_failed_result.stderr | default('') | trim }}.
+          The SSH server runs with its previous settings. Check that the drop-in folder holds nothing that
+          clashes, and the values of vps_bootstrap_permit_root_login and vps_bootstrap_ssh_extra_lines.

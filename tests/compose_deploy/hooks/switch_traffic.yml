@@ -1,0 +1,7 @@
+---
+- name: Mark that the switch_traffic hook ran
+  ansible.builtin.lineinfile:
+    path: "{{ test_markers }}"
+    line: "{{ test_run }} switch_traffic"
+    create: true
+    mode: "0644"

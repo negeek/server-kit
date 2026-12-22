@@ -1,0 +1,92 @@
+---
+# Each release is one record, <id>.json, with a copy of the env file beside it, <id>.env.
+# current and previous are links to records. Only the newest records are kept. A release that
+# works removes the marker a failed deploy leaves.
+
+- name: Make the releases folder
+  ansible.builtin.file:
+    path: "{{ compose_deploy__releases }}"
+    state: directory
+    mode: "0700"
+
+- name: Look at the env file
+  ansible.builtin.stat:
+    path: "{{ compose_deploy_path }}/{{ compose_deploy_env_dest }}"
+    get_checksum: true
+    checksum_algorithm: sha256
+    get_mime: false
+    get_attributes: false
+  register: compose_deploy__env_stat
+
+- name: Keep a copy of the env file with the release, for going back
+  ansible.builtin.copy:
+    src: "{{ compose_deploy_path }}/{{ compose_deploy_env_dest }}"
+    dest: "{{ compose_deploy__releases }}/{{ compose_deploy__release_id }}.env"
+    remote_src: true
+    mode: "0600"
+  no_log: true
+  when: compose_deploy__env_stat.stat.exists
+
+- name: Look up the current release
+  ansible.builtin.stat:
+    path: "{{ compose_deploy__releases }}/current"
+    follow: false
+    get_checksum: false
+    get_mime: false
+    get_attributes: false
+  register: compose_deploy__current_link
+
+- name: Write the release record
+  ansible.builtin.copy:
+    content: |
+      {{ {
+        'id': compose_deploy__release_id,
+        'recorded_at': now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ'),
+        'project_name': compose_deploy_project_name,
+        'images': compose_deploy__images,
+        'compose_vars': compose_deploy_compose_vars,
+        'env_file': compose_deploy_env_dest,
+        'env_sha256': compose_deploy__env_stat.stat.checksum | default(''),
+        'env_copy': (compose_deploy__release_id ~ '.env') if compose_deploy__env_stat.stat.exists else '',
+        'migrated': compose_deploy__migrated,
+        'rollback_of': compose_deploy__rollback_of,
+        'rollback_to': compose_deploy__rollback_to,
+        'rollback_reason': compose_deploy__rollback_reason,
+      } | to_nice_json }}
+    dest: "{{ compose_deploy__releases }}/{{ compose_deploy__release_id }}.json"
+    mode: "0600"
+
+- name: Point previous at the release that was current
+  ansible.builtin.file:
+    src: "{{ compose_deploy__current_link.stat.lnk_target }}"
+    dest: "{{ compose_deploy__releases }}/previous"
+    state: link
+    force: true
+  when: compose_deploy__current_link.stat.islnk | default(false)
+
+- name: Point current at this release
+  ansible.builtin.file:
+    src: "{{ compose_deploy__release_id }}.json"
+    dest: "{{ compose_deploy__releases }}/current"
+    state: link
+    force: true
+
+- name: Remove the marker of a failed deploy, since this release works
+  ansible.builtin.file:
+    path: "{{ compose_deploy__marker }}"
+    state: absent
+
+- name: List the release records
+  ansible.builtin.find:
+    paths: "{{ compose_deploy__releases }}"
+    patterns: ["*.json"]
+    file_type: file
+  register: compose_deploy__records
+
+- name: Remove the oldest records and their env files
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: >-
+    {{ (compose_deploy__records.files | map(attribute='path') | sort)[:-compose_deploy_keep_releases]
+       | map('regex_replace', '\.json$', '') | product(['.json', '.env']) | map('join') | list }}

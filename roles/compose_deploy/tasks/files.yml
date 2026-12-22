@@ -1,0 +1,44 @@
+---
+- name: Note that the server may change from here on, so a failure leaves the marker for going back
+  ansible.builtin.set_fact:
+    compose_deploy__files_started: true
+
+- name: Copy the project's files
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ compose_deploy_path }}/{{ item.dest }}"
+    mode: "{{ item.mode | default('preserve') }}"
+  loop: "{{ compose_deploy_files }}"
+  loop_control:
+    label: "{{ item.dest }}"
+
+- name: Copy the env file
+  ansible.builtin.copy:
+    src: "{{ compose_deploy_env_src }}"
+    dest: "{{ compose_deploy_path }}/{{ compose_deploy_env_dest }}"
+    mode: "0600"
+  no_log: true
+  when:
+    - compose_deploy_env_src | length > 0
+    - not compose_deploy_rollback
+
+- name: Put back the env file of the previous release
+  ansible.builtin.copy:
+    src: "{{ compose_deploy__rollback_env }}"
+    dest: "{{ compose_deploy_path }}/{{ compose_deploy_env_dest }}"
+    remote_src: true
+    mode: "0600"
+  no_log: true
+  when: compose_deploy__rollback_env | length > 0
+
+- name: Write the images and compose variables to .env, which compose reads by default
+  ansible.builtin.template:
+    src: dotenv.j2
+    dest: "{{ compose_deploy_path }}/.env"
+    mode: "0600"
+
+- name: Check the compose configuration
+  ansible.builtin.command:
+    argv: "{{ compose_deploy__compose + ['config', '--quiet'] }}"
+    chdir: "{{ compose_deploy_path }}"
+  changed_when: false

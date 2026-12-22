@@ -1,0 +1,24 @@
+---
+# Runs the role against the test server made by run.sh. test_work is the folder holding the keys.
+- name: Set up the test server
+  hosts: all
+  become: true
+  gather_facts: true
+  vars:
+    vps_bootstrap_deploy_keys:
+      - "{{ lookup('ansible.builtin.file', test_work ~ '/deploy.pub') }}"
+    vps_bootstrap_operator_key: "{{ lookup('ansible.builtin.file', test_work ~ '/operator.pub') }}"
+    vps_bootstrap_operator_identity_file: "{{ test_work }}/operator"
+    vps_bootstrap_deploy_identity_file: "{{ test_work }}/deploy"
+    vps_bootstrap_known_hosts_file: "{{ test_work }}/known_hosts"
+    vps_bootstrap_app_dirs:
+      - path: /srv/app
+        recurse: true
+      - path: /srv/new-app
+    vps_bootstrap_networks: [server-kit-test]
+    vps_bootstrap_swap_size_mb: 256
+    # Not /swapfile: the container sees the computer's own swap list, which may name /swapfile.
+    vps_bootstrap_swap_file: /server-kit-test.swap
+    vps_bootstrap_firewall_rollback_minutes: 2
+  roles:
+    - role: negeek.server_kit.vps_bootstrap

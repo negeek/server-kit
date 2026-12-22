@@ -1,0 +1,15 @@
+---
+# Checked from the controller, so the address is tested the way the outside reaches it.
+
+- name: Check each health address from the controller
+  ansible.builtin.uri:
+    url: "{{ item }}"
+    status_code: 200
+    timeout: 10
+  register: compose_deploy__health
+  until: compose_deploy__health is succeeded
+  retries: "{{ compose_deploy_health_retries }}"
+  delay: "{{ compose_deploy_health_delay }}"
+  loop: "{{ compose_deploy_health_urls }}"
+  delegate_to: localhost
+  become: false

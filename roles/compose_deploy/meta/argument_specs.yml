@@ -1,0 +1,181 @@
+---
+argument_specs:
+  main:
+    short_description: Put a version of a Docker Compose project on a server.
+    description:
+      - Locks the server, copies the project's files and env file, pulls the images, migrates once,
+        starts the services, checks their health, records the release and unlocks.
+      - Each project gives what it deploys. The role knows only the order of a deploy.
+      - See the role's README.md for the order, the hooks and going back.
+    options:
+      compose_deploy_path:
+        type: str
+        required: true
+        description: The deploy folder on the server, an absolute path. Made when missing.
+      compose_deploy_project_name:
+        type: str
+        required: true
+        description: The compose project name, passed to every command as C(docker compose -p).
+      compose_deploy_files:
+        type: list
+        elements: dict
+        required: true
+        description:
+          - Files and folders copied from the controller into the deploy folder.
+          - A folder C(src) ending in C(/) copies its contents, without the slash it copies the folder itself.
+        options:
+          src:
+            type: str
+            required: true
+            description: A file or folder on the controller. An absolute path is the safest.
+          dest:
+            type: str
+            required: true
+            description: Where it goes, relative to the deploy folder.
+          mode:
+            type: str
+            description: The mode of the copied files. Without it, each keeps the mode it has on the controller.
+      compose_deploy_compose_files:
+        type: list
+        elements: str
+        default: [compose.yml]
+        description: Compose files, relative to the deploy folder, each passed as C(-f), in order.
+      compose_deploy_env_src:
+        type: str
+        default: ""
+        description:
+          - A file on the controller copied as it is to C(compose_deploy_env_dest), mode 0600.
+          - An Ansible Vault file is decrypted by the copy. Empty copies nothing.
+      compose_deploy_env_dest:
+        type: str
+        default: app.env
+        description: Where the env file goes, relative to the deploy folder. It must not be C(.env).
+      compose_deploy_images:
+        type: dict
+        default: {}
+        description:
+          - Compose variable name to full image reference, such as C(APP_IMAGE=registry.example.com/app@sha256:...).
+          - Required unless going back, which takes the images of the previous release.
+      compose_deploy_require_digest:
+        type: bool
+        default: true
+        description: Every image reference must end in C(@sha256:) and 64 hexadecimal characters.
+      compose_deploy_compose_vars:
+        type: dict
+        default: {}
+        description: Other variables the compose files need, such as a network name. Not for secrets.
+      compose_deploy_registries:
+        type: list
+        elements: dict
+        default: []
+        description: Registries to sign in to before pulling. Empty signs in to none.
+        options:
+          host:
+            type: str
+            required: true
+            description: The registry address, such as C(registry.example.com) or C(docker.io).
+          username:
+            type: str
+            required: true
+            description: The user name.
+          password:
+            type: str
+            required: true
+            no_log: true
+            description: The password or token, given to Docker on its standard input.
+      compose_deploy_pull_services:
+        type: list
+        elements: str
+        default: []
+        description: Services whose images are pulled. Empty pulls every service that has an image.
+      compose_deploy_data_services:
+        type: list
+        elements: str
+        default: []
+        description: Services started and waited for before migrating, such as a database.
+      compose_deploy_migrate:
+        type: dict
+        default: {}
+        description: A command run once with C(docker compose run --rm --no-deps). Empty runs nothing.
+        options:
+          service:
+            type: str
+            description: The service whose image and settings the command runs with.
+          command:
+            type: list
+            elements: str
+            description: The command and its arguments.
+          unchanged_output:
+            type: str
+            description: Text the command prints when it had nothing to do, so the task reports no change.
+      compose_deploy_services:
+        type: list
+        elements: str
+        required: true
+        description: Services started after migrating, with C(up -d --wait).
+      compose_deploy_wait_timeout:
+        type: int
+        default: 180
+        description: Seconds compose waits for services to be running and healthy.
+      compose_deploy_health_urls:
+        type: list
+        elements: str
+        default: []
+        description: Addresses checked from the controller after the switch traffic hook. Each must answer 200.
+      compose_deploy_health_retries:
+        type: int
+        default: 24
+        description: How many times each address is tried.
+      compose_deploy_health_delay:
+        type: int
+        default: 5
+        description: Seconds between tries.
+      compose_deploy_keep_releases:
+        type: int
+        default: 5
+        description: How many release records are kept. At least 2, so going back always has one.
+      compose_deploy_prune_filters:
+        type: list
+        elements: str
+        default: []
+        description:
+          - Filters for C(docker image prune --all --force), each passed as one C(--filter), such as C(label=x=y).
+          - Empty removes nothing.
+      compose_deploy_rollback:
+        type: bool
+        default: false
+        description:
+          - Go back to the last release that worked, its images and env file, without migrating.
+          - That is the current release after a failed deploy, otherwise the previous one.
+      compose_deploy_logs_tail:
+        type: int
+        default: 100
+        description: How many recent log lines of each failed service are printed when a deploy fails.
+      compose_deploy_lock_note:
+        type: str
+        default: ""
+        description: A note written into the lock, such as the address of the build that runs the deploy.
+      compose_deploy_hook_before_pull:
+        type: str
+        default: ""
+        description: A task file on the controller, run before signing in and pulling.
+      compose_deploy_hook_before_start:
+        type: str
+        default: ""
+        description: A task file run after pulling, before any service starts.
+      compose_deploy_hook_after_migrate:
+        type: str
+        default: ""
+        description: A task file run after the migrate command. Not run when going back.
+      compose_deploy_hook_switch_traffic:
+        type: str
+        default: ""
+        description: A task file run after the services are healthy, before the health addresses are checked.
+      compose_deploy_hook_after_healthy:
+        type: str
+        default: ""
+        description: A task file run after the health addresses answer, before the release is recorded.
+      compose_deploy_hook_on_failure:
+        type: str
+        default: ""
+        description: A task file run when a step after the lock fails, before the logs are printed.

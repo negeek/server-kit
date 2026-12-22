@@ -1,0 +1,50 @@
+---
+# Every variable is described in this role's README.md.
+
+# Server
+vps_bootstrap_min_ubuntu: "22.04"
+
+# Docker: "auto" installs Ubuntu's docker.io and docker-compose-v2 only when the server has no Docker.
+# "never" leaves installing it to you.
+vps_bootstrap_docker_install: auto
+
+# Deploy user
+vps_bootstrap_deploy_user: deploy
+# Required: vps_bootstrap_deploy_keys, a list of public keys.
+vps_bootstrap_app_dirs: []
+
+# Operator: required, no default.
+# vps_bootstrap_operator_key: the owner's public key, added to the user Ansible logs in as.
+# vps_bootstrap_operator_identity_file: private key on the controller, for the fresh login checks.
+# vps_bootstrap_deploy_identity_file: the deploy user's private key on the controller, for its check.
+# Known hosts file the fresh login checks use. Empty means the controller's usual one.
+vps_bootstrap_known_hosts_file: ""
+
+# SSH
+vps_bootstrap_ssh_key_only: true
+vps_bootstrap_permit_root_login: prohibit-password
+vps_bootstrap_ssh_extra_lines: []
+
+# Firewall
+vps_bootstrap_firewall: true
+vps_bootstrap_firewall_ports: [80, 443]
+vps_bootstrap_firewall_rollback_minutes: 5
+
+# Swap
+vps_bootstrap_swap_size_mb: 2048
+vps_bootstrap_swap_file: /swapfile
+vps_bootstrap_swappiness: 10
+
+# Security updates
+vps_bootstrap_security_updates: true
+vps_bootstrap_auto_reboot: false
+vps_bootstrap_auto_reboot_time: "04:00"
+vps_bootstrap_hold_docker_packages: true
+
+# Docker settings
+vps_bootstrap_docker_log_max_size: 10m
+vps_bootstrap_docker_log_max_file: 3
+vps_bootstrap_restart_docker: false
+
+# Docker networks
+vps_bootstrap_networks: []

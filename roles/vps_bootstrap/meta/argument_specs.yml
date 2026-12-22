@@ -1,0 +1,133 @@
+---
+argument_specs:
+  main:
+    short_description: Set up an Ubuntu server for Docker Compose deploys.
+    description:
+      - Installs Docker only when the server has none, creates the deploy user, makes SSH key only with
+        lock-out checks, turns on a firewall with a safety timer, adds swap where there is none, turns on
+        security updates, limits Docker's logs and creates Docker networks.
+      - Safe to run again on a server that already runs containers.
+      - Run it as root, or with become.
+    options:
+      vps_bootstrap_min_ubuntu:
+        type: str
+        default: "22.04"
+        description: Oldest Ubuntu version the role accepts.
+      vps_bootstrap_docker_install:
+        type: str
+        default: auto
+        choices: [auto, never]
+        description:
+          - C(auto) installs Ubuntu's docker.io and docker-compose-v2 only when the server has no Docker.
+          - C(never) never installs Docker, and fails when there is none.
+      vps_bootstrap_deploy_user:
+        type: str
+        default: deploy
+        description: The user deploys log in as. It joins the docker group.
+      vps_bootstrap_deploy_keys:
+        type: list
+        elements: str
+        required: true
+        description: Public keys allowed to log in as the deploy user. Keys are only added, never removed.
+      vps_bootstrap_app_dirs:
+        type: list
+        elements: dict
+        default: []
+        description: Folders created, or made owned by the deploy user.
+        options:
+          path:
+            type: str
+            required: true
+            description: Absolute path of the folder.
+          recurse:
+            type: bool
+            default: false
+            description: Also give the deploy user every file and folder inside an existing folder.
+      vps_bootstrap_operator_key:
+        type: str
+        required: true
+        description: The owner's public key, added to the user Ansible logs in as.
+      vps_bootstrap_operator_identity_file:
+        type: str
+        required: true
+        description: Path on the controller of the private key for vps_bootstrap_operator_key.
+      vps_bootstrap_deploy_identity_file:
+        type: str
+        required: true
+        description: Path on the controller of a private key for one of vps_bootstrap_deploy_keys.
+      vps_bootstrap_known_hosts_file:
+        type: str
+        default: ""
+        description: Known hosts file the fresh login checks use. Empty means the controller's usual one.
+      vps_bootstrap_ssh_key_only:
+        type: bool
+        default: true
+        description: Turn off password and keyboard logins over SSH.
+      vps_bootstrap_permit_root_login:
+        type: str
+        default: prohibit-password
+        choices: [prohibit-password, "no"]
+        description: SSH's PermitRootLogin. C(prohibit-password) lets root in with a key only.
+      vps_bootstrap_ssh_extra_lines:
+        type: list
+        elements: str
+        default: []
+        description: More SSH server settings for the role's drop-in file, such as C(ClientAliveInterval 300).
+      vps_bootstrap_firewall:
+        type: bool
+        default: true
+        description: Turn on ufw. False skips the whole firewall part.
+      vps_bootstrap_firewall_ports:
+        type: list
+        elements: str
+        default: [80, 443]
+        description: Ports to allow. A number means TCP. C(port/udp) or C(port/tcp) names the protocol.
+      vps_bootstrap_firewall_rollback_minutes:
+        type: int
+        default: 5
+        description: Minutes after which the server switches the firewall off again unless a fresh login works.
+      vps_bootstrap_swap_size_mb:
+        type: int
+        default: 2048
+        description: Size of the swap file added when the server has no swap. C(0) adds none.
+      vps_bootstrap_swap_file:
+        type: str
+        default: /swapfile
+        description: Path of the swap file.
+      vps_bootstrap_swappiness:
+        type: int
+        default: 10
+        description: The kernel's vm.swappiness, set when the role adds swap.
+      vps_bootstrap_security_updates:
+        type: bool
+        default: true
+        description: Install security updates automatically with unattended-upgrades.
+      vps_bootstrap_auto_reboot:
+        type: bool
+        default: false
+        description: Let unattended-upgrades reboot the server when an update needs it.
+      vps_bootstrap_auto_reboot_time:
+        type: str
+        default: "04:00"
+        description: Time of day of that reboot, on the server's clock.
+      vps_bootstrap_hold_docker_packages:
+        type: bool
+        default: true
+        description: Keep Docker's packages out of automatic updates, since upgrading them restarts Docker.
+      vps_bootstrap_docker_log_max_size:
+        type: str
+        default: 10m
+        description: Largest size of one container log file.
+      vps_bootstrap_docker_log_max_file:
+        type: int
+        default: 3
+        description: Number of log files kept per container.
+      vps_bootstrap_restart_docker:
+        type: bool
+        default: false
+        description: Restart Docker when its settings file is newer than the running daemon, to apply them now.
+      vps_bootstrap_networks:
+        type: list
+        elements: str
+        default: []
+        description: Docker networks created when missing. Never changed or deleted.

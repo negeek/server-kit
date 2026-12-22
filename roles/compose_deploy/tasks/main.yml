@@ -1,0 +1,116 @@
+---
+# The order of a deploy. Each step is one file in this folder. See README.md.
+
+- name: Check the variables
+  ansible.builtin.include_tasks: checks.yml
+
+- name: Name this release and build the compose command
+  ansible.builtin.set_fact:
+    compose_deploy__release_id: "{{ now(utc=true, fmt='%Y%m%dT%H%M%S%fZ') }}"
+    compose_deploy__compose: >-
+      {{ ['docker', 'compose', '-p', compose_deploy_project_name]
+         + (['-f'] | product(compose_deploy_compose_files) | map('list') | flatten) }}
+    compose_deploy__lock: "{{ compose_deploy_path }}/.deploy-lock"
+    compose_deploy__releases: "{{ compose_deploy_path }}/.releases"
+    compose_deploy__marker: "{{ compose_deploy_path }}/.releases/failed"
+    compose_deploy__images: "{{ compose_deploy_images }}"
+    compose_deploy__docker_config: ""
+    compose_deploy__rollback_env: ""
+    compose_deploy__rollback_of: ""
+    compose_deploy__rollback_to: ""
+    compose_deploy__rollback_reason: ""
+    compose_deploy__files_started: false
+    compose_deploy__containers_touched: false
+    compose_deploy__migrated: false
+
+- name: Lock the server
+  ansible.builtin.include_tasks: lock.yml
+
+- name: Deploy, then unlock whatever happens
+  block:
+    - name: Load the previous release to go back to
+      ansible.builtin.include_tasks: rollback.yml
+      when: compose_deploy_rollback
+
+    - name: Copy the files and write the compose variables
+      ansible.builtin.include_tasks: files.yml
+
+    - name: Run the before_pull hook
+      ansible.builtin.include_tasks: hooks.yml
+      vars:
+        compose_deploy__hook: before_pull
+      when: compose_deploy_hook_before_pull | length > 0
+
+    - name: Sign in to the registries
+      ansible.builtin.include_tasks: registry.yml
+
+    - name: Pull the images
+      ansible.builtin.include_tasks: pull.yml
+
+    - name: Run the before_start hook
+      ansible.builtin.include_tasks: hooks.yml
+      vars:
+        compose_deploy__hook: before_start
+      when: compose_deploy_hook_before_start | length > 0
+
+    - name: Start the data services
+      ansible.builtin.include_tasks: start.yml
+      vars:
+        compose_deploy__start: "{{ compose_deploy_data_services }}"
+      when: compose_deploy_data_services | length > 0
+
+    - name: Migrate
+      ansible.builtin.include_tasks: migrate.yml
+      when:
+        - compose_deploy_migrate | length > 0
+        - not compose_deploy_rollback
+
+    - name: Run the after_migrate hook
+      ansible.builtin.include_tasks: hooks.yml
+      vars:
+        compose_deploy__hook: after_migrate
+      when:
+        - compose_deploy_hook_after_migrate | length > 0
+        - not compose_deploy_rollback
+
+    - name: Start the services
+      ansible.builtin.include_tasks: start.yml
+      vars:
+        compose_deploy__start: "{{ compose_deploy_services }}"
+
+    - name: Run the switch_traffic hook
+      ansible.builtin.include_tasks: hooks.yml
+      vars:
+        compose_deploy__hook: switch_traffic
+      when: compose_deploy_hook_switch_traffic | length > 0
+
+    - name: Check the health addresses
+      ansible.builtin.include_tasks: health.yml
+      when: compose_deploy_health_urls | length > 0
+
+    - name: Run the after_healthy hook
+      ansible.builtin.include_tasks: hooks.yml
+      vars:
+        compose_deploy__hook: after_healthy
+      when: compose_deploy_hook_after_healthy | length > 0
+
+    - name: Record the release
+      ansible.builtin.include_tasks: record.yml
+
+    - name: Remove the project's unused images
+      ansible.builtin.include_tasks: prune.yml
+      when: compose_deploy_prune_filters | length > 0
+
+  rescue:
+    - name: Report the failure
+      ansible.builtin.include_tasks: failure.yml
+
+  always:
+    - name: Remove the throwaway Docker folder, if it is still there
+      ansible.builtin.file:
+        path: "{{ compose_deploy__docker_config }}"
+        state: absent
+      when: compose_deploy__docker_config | length > 0
+
+    - name: Unlock the server
+      ansible.builtin.include_tasks: unlock.yml

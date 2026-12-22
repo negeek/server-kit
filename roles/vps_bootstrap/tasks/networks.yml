@@ -1,0 +1,24 @@
+---
+# A network is created only when it is missing. One that exists is never changed or deleted, whatever
+# its settings, because containers may be attached to it.
+
+- name: Look for each Docker network
+  ansible.builtin.command:
+    argv: [docker, network, inspect, "{{ item }}"]
+  loop: "{{ vps_bootstrap_networks }}"
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: vps_bootstrap__network_inspect
+  when: vps_bootstrap__docker_info | length > 0
+
+- name: Create the missing Docker networks
+  ansible.builtin.command:
+    argv: [docker, network, create, "{{ item.item }}"]
+  loop: "{{ vps_bootstrap__network_inspect.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item }}"
+  changed_when: true
+  when:
+    - item is not skipped
+    - item.rc != 0

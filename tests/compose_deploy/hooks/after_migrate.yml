@@ -1,0 +1,7 @@
+---
+- name: Mark that the after_migrate hook ran
+  ansible.builtin.lineinfile:
+    path: "{{ test_markers }}"
+    line: "{{ test_run }} after_migrate"
+    create: true
+    mode: "0644"

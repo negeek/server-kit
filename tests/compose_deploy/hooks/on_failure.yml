@@ -1,0 +1,7 @@
+---
+- name: Mark that the on_failure hook ran
+  ansible.builtin.lineinfile:
+    path: "{{ test_markers }}"
+    line: "{{ test_run }} on_failure"
+    create: true
+    mode: "0644"

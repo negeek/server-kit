@@ -1,0 +1,32 @@
+---
+# Starts a timer on the server that undoes a risky firewall change after
+# vps_bootstrap_firewall_rollback_minutes, unless it is stopped first. It does not need Ansible's
+# connection to work, so it still runs when a firewall change has cut the controller off.
+# vps_bootstrap__firewall_undo is the command it runs, by default switching the firewall off.
+
+- name: Clear a rollback timer an earlier run left behind
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - stop
+      - "{{ vps_bootstrap__firewall_timer_unit }}.timer"
+      - "{{ vps_bootstrap__firewall_timer_unit }}.service"
+  changed_when: false
+  failed_when: false
+
+- name: Forget a rollback that failed in an earlier run
+  ansible.builtin.command:
+    argv: [systemctl, reset-failed, "{{ vps_bootstrap__firewall_timer_unit }}.service"]
+  changed_when: false
+  failed_when: false
+
+- name: Start the rollback timer
+  ansible.builtin.command:
+    argv: >-
+      {{ ['systemd-run',
+          '--unit=' ~ vps_bootstrap__firewall_timer_unit,
+          '--description=server-kit: undo the firewall change unless a fresh login proved access',
+          '--on-active=' ~ (vps_bootstrap_firewall_rollback_minutes | int) ~ 'min',
+          '--timer-property=AccuracySec=1s']
+         + (vps_bootstrap__firewall_undo | default(['/usr/sbin/ufw', '--force', 'disable'])) }}
+  changed_when: true

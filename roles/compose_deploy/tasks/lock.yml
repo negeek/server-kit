@@ -1,0 +1,63 @@
+---
+# The lock is a folder: mkdir fails when it exists, so two deploys cannot both take it.
+# It is never removed automatically when held by someone else.
+
+- name: Look for the deploy folder
+  ansible.builtin.stat:
+    path: "{{ compose_deploy_path }}"
+    get_checksum: false
+    get_mime: false
+    get_attributes: false
+  register: compose_deploy__path_stat
+
+- name: Make the deploy folder
+  ansible.builtin.file:
+    path: "{{ compose_deploy_path }}"
+    state: directory
+    mode: "0755"
+  when: not compose_deploy__path_stat.stat.exists
+
+- name: Take the deploy lock
+  ansible.builtin.command:
+    argv: [mkdir, "{{ compose_deploy__lock }}"]
+  register: compose_deploy__lock_taken
+  changed_when: compose_deploy__lock_taken.rc == 0
+  failed_when: false
+
+- name: Read who holds the lock
+  ansible.builtin.slurp:
+    src: "{{ compose_deploy__lock }}/owner"
+  register: compose_deploy__lock_owner
+  failed_when: false
+  when: compose_deploy__lock_taken.rc != 0
+
+- name: Refuse to deploy while the lock is held
+  ansible.builtin.fail:
+    msg: >-
+      Could not take the deploy lock {{ compose_deploy__lock }}: {{ compose_deploy__lock_taken.stderr }}.
+      {{ (compose_deploy__lock_owner.content | b64decode | trim)
+         if compose_deploy__lock_owner.content is defined else 'It does not say who holds it.' }}
+      The lock is never removed automatically. If no deploy is running, remove it by hand:
+      rm -r {{ compose_deploy__lock }}
+  when: compose_deploy__lock_taken.rc != 0
+
+- name: Say who holds the lock
+  block:
+    - name: Write who holds the lock
+      ansible.builtin.copy:
+        content: |
+          Held by a deploy of {{ compose_deploy_project_name }} since {{ now(utc=true, fmt='%Y-%m-%d %H:%M:%S') }} UTC.
+          Started by {{ lookup('ansible.builtin.env', 'USER', default='an unknown user') }} on {{ lookup('ansible.builtin.pipe', 'hostname') }}.
+          Release {{ compose_deploy__release_id }}{{ ', going back' if compose_deploy_rollback else '' }}.
+          {{ compose_deploy_lock_note }}
+        dest: "{{ compose_deploy__lock }}/owner"
+        mode: "0644"
+  rescue:
+    - name: Release the lock this deploy took
+      ansible.builtin.file:
+        path: "{{ compose_deploy__lock }}"
+        state: absent
+
+    - name: Stop, since the lock could not say who holds it
+      ansible.builtin.fail:
+        msg: "Could not write {{ compose_deploy__lock }}/owner: {{ ansible_failed_result.msg | default('') }}"

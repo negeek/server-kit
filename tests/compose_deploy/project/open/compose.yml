@@ -1,0 +1,12 @@
+# A second toy project, pulled from a registry that needs no sign in.
+services:
+  app:
+    image: ${APP_IMAGE:?}
+    init: true
+    ports:
+      - "127.0.0.1:${APP_PORT:?}:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health"]
+      interval: 1s
+      timeout: 2s
+      retries: 3

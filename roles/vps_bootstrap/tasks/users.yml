@@ -1,0 +1,109 @@
+---
+# Keys are only ever added. A key someone put on the server by hand stays.
+
+- name: Create the deploy user in the docker group
+  ansible.builtin.user:
+    name: "{{ vps_bootstrap_deploy_user }}"
+    shell: /bin/bash
+    create_home: true
+    groups: docker
+    append: true
+  register: vps_bootstrap__deploy_user_result
+
+- name: Remember the deploy user's home folder
+  ansible.builtin.set_fact:
+    vps_bootstrap__deploy_home: >-
+      {{ vps_bootstrap__deploy_user_result.home | default('/home/' ~ vps_bootstrap_deploy_user) }}
+
+- name: Create the SSH folders
+  ansible.builtin.file:
+    path: "{{ item.home }}/.ssh"
+    state: directory
+    owner: "{{ item.user }}"
+    mode: "0700"
+  loop:
+    - user: "{{ vps_bootstrap__login_user }}"
+      home: "{{ vps_bootstrap__login_home }}"
+    - user: "{{ vps_bootstrap_deploy_user }}"
+      home: "{{ vps_bootstrap__deploy_home }}"
+  loop_control:
+    label: "{{ item.user }}"
+
+- name: Add the operator key to the login user
+  ansible.builtin.lineinfile:
+    path: "{{ vps_bootstrap__login_home }}/.ssh/authorized_keys"
+    line: "{{ vps_bootstrap_operator_key | trim }}"
+    create: true
+    owner: "{{ vps_bootstrap__login_user }}"
+    mode: "0600"
+
+- name: Add the deploy keys to the deploy user
+  ansible.builtin.lineinfile:
+    path: "{{ vps_bootstrap__deploy_home }}/.ssh/authorized_keys"
+    line: "{{ item | trim }}"
+    create: true
+    owner: "{{ vps_bootstrap_deploy_user }}"
+    mode: "0600"
+  loop: "{{ vps_bootstrap_deploy_keys }}"
+  loop_control:
+    label: "{{ item | trim | split(' ') | last }}"
+
+- name: Create the app folders, or give them to the deploy user
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ vps_bootstrap_deploy_user }}"
+    group: "{{ vps_bootstrap_deploy_user }}"
+    recurse: "{{ item.recurse | default(false) | bool }}"
+  loop: "{{ vps_bootstrap_app_dirs }}"
+  loop_control:
+    label: "{{ item.path }}"
+  # In check mode a deploy user the role would create does not exist yet, so nothing can be given to it.
+  when: not (ansible_check_mode and vps_bootstrap__deploy_user_result is changed)
+
+- name: Check the deploy user can use Docker Compose and its folders
+  # In check mode a user or Docker the role would create does not exist yet, so there is nothing to check.
+  when: >-
+    not (ansible_check_mode
+         and (vps_bootstrap__deploy_user_result is changed or vps_bootstrap__docker_installed is changed))
+  block:
+    - name: Run docker compose version as the deploy user
+      ansible.builtin.command:
+        argv: [runuser, --login, "{{ vps_bootstrap_deploy_user }}", --command, docker compose version]
+      changed_when: false
+      check_mode: false
+      failed_when: false
+      register: vps_bootstrap__compose_check
+
+    - name: Stop when Docker Compose does not work for the deploy user
+      ansible.builtin.fail:
+        msg: >-
+          "docker compose version" fails for {{ vps_bootstrap_deploy_user }}:
+          {{ (vps_bootstrap__compose_check.stderr or vps_bootstrap__compose_check.stdout) | trim }}.
+          Install the Compose plugin that matches the server's Docker: docker-compose-plugin for Docker's own
+          docker-ce, docker-compose-v2 for Ubuntu's docker.io. The role does not install it next to an
+          existing Docker.
+      when: vps_bootstrap__compose_check.rc != 0
+
+    - name: Check the deploy user can reach and write each app folder
+      ansible.builtin.command:
+        argv: [runuser, --user, "{{ vps_bootstrap_deploy_user }}", --, test, -w, "{{ item.path }}", -a, -x, "{{ item.path }}"]
+      changed_when: false
+      check_mode: false
+      failed_when: false
+      loop: "{{ vps_bootstrap_app_dirs }}"
+      loop_control:
+        label: "{{ item.path }}"
+      register: vps_bootstrap__app_dir_access
+      when: not ansible_check_mode
+
+    - name: Stop when the deploy user cannot reach an app folder
+      ansible.builtin.fail:
+        msg: >-
+          {{ vps_bootstrap_deploy_user }} owns these folders but cannot reach them, because a parent folder
+          shuts it out: {{ vps_bootstrap__app_dir_access.results | selectattr('rc', 'ne', 0)
+          | map(attribute='item.path') | join(', ') }}. Let others pass through the parent folders
+          (chmod o+x), or choose folders elsewhere.
+      when:
+        - vps_bootstrap__app_dir_access is not skipped
+        - vps_bootstrap__app_dir_access.results | selectattr('rc', 'defined') | selectattr('rc', 'ne', 0) | list | length > 0

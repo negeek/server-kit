@@ -1,0 +1,35 @@
+---
+- name: Check the server and the input
+  ansible.builtin.include_tasks: checks.yml
+
+- name: Make sure Docker is there
+  ansible.builtin.include_tasks: docker.yml
+
+- name: Set up the deploy user and the operator key
+  ansible.builtin.include_tasks: users.yml
+
+- name: Prove fresh logins work before changing SSH
+  ansible.builtin.include_tasks: verify_login.yml
+  when: not ansible_check_mode
+
+- name: Make SSH key only
+  ansible.builtin.include_tasks: ssh.yml
+
+- name: Turn on the firewall
+  ansible.builtin.include_tasks: firewall.yml
+  when: vps_bootstrap_firewall | bool
+
+- name: Add swap
+  ansible.builtin.include_tasks: swap.yml
+  when: vps_bootstrap_swap_size_mb | int > 0
+
+- name: Turn on security updates
+  ansible.builtin.include_tasks: updates.yml
+  when: vps_bootstrap_security_updates | bool
+
+- name: Limit Docker's logs and keep containers running across Docker restarts
+  ansible.builtin.include_tasks: docker_daemon.yml
+
+- name: Create Docker networks
+  ansible.builtin.include_tasks: networks.yml
+  when: vps_bootstrap_networks | length > 0

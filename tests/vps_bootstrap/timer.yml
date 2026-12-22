@@ -1,0 +1,31 @@
+---
+# Starts the role's firewall rollback timer for one minute, waits, and checks the server switched the
+# firewall off by itself, as it would if a firewall change had cut the controller off.
+- name: Let the firewall rollback timer fire
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Start the rollback timer for one minute
+      ansible.builtin.include_role:
+        name: negeek.server_kit.vps_bootstrap
+        tasks_from: firewall_timer.yml
+      vars:
+        vps_bootstrap_firewall_rollback_minutes: 1
+
+    - name: Wait for the timer to fire
+      ansible.builtin.wait_for:
+        timeout: 75
+      delegate_to: localhost
+      become: false
+
+    - name: Read the firewall's state
+      ansible.builtin.command: ufw status
+      changed_when: false
+      register: test_ufw
+
+    - name: Check the timer switched the firewall off
+      ansible.builtin.assert:
+        that:
+          - "'Status: inactive' in test_ufw.stdout"
+        fail_msg: "The rollback timer did not switch the firewall off: {{ test_ufw.stdout }}"

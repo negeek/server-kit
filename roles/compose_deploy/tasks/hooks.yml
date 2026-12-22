@@ -1,0 +1,6 @@
+---
+# Runs one of the project's hooks: a task file on the controller, given by compose_deploy_hook_<name>.
+
+- name: Run the project's hook, {{ compose_deploy__hook }}
+  ansible.builtin.include_tasks:
+    file: "{{ lookup('ansible.builtin.vars', 'compose_deploy_hook_' ~ compose_deploy__hook) }}"

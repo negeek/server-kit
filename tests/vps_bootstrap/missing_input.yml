@@ -1,0 +1,8 @@
+---
+# The role must refuse to run when a required variable is missing.
+- name: Run the role without its required variables
+  hosts: all
+  become: true
+  gather_facts: false
+  roles:
+    - role: negeek.server_kit.vps_bootstrap

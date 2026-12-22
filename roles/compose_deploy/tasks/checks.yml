@@ -1,0 +1,110 @@
+---
+# Checks that change nothing, run before the lock so a mistake stops the deploy early.
+
+- name: Check the deploy folder, project name and compose files
+  ansible.builtin.assert:
+    that:
+      - compose_deploy_path is abs
+      - compose_deploy_path | regex_replace('/+$', '') | length > 0
+      - compose_deploy_project_name is match('^[a-z0-9][a-z0-9_-]*$')
+      - compose_deploy_compose_files | length > 0
+      - compose_deploy_compose_files | select('match', '^/|(^|/)\.\.(/|$)') | list | length == 0
+    fail_msg: >-
+      compose_deploy_path must be an absolute folder other than /, compose_deploy_project_name must use lowercase
+      letters, digits, dashes and underscores, and compose_deploy_compose_files must list at least one file
+      inside the deploy folder.
+    quiet: true
+
+- name: Check the files to copy and the env file
+  ansible.builtin.assert:
+    that:
+      - compose_deploy_files | length > 0
+      - compose_deploy_files | map(attribute='dest') | select('match', '^/|(^|/)\.\.(/|$)') | list | length == 0
+      - compose_deploy_files | map(attribute='dest') | select('match', '^(\./)?\.env$') | list | length == 0
+      - compose_deploy_env_dest is not match('^/|(^|/)\.\.(/|$)')
+      - compose_deploy_env_dest is not match('^(\./)?\.env$')
+    fail_msg: >-
+      compose_deploy_files must list at least one file. Every dest and compose_deploy_env_dest must stay inside
+      the deploy folder, and none may be .env, which this role writes.
+    quiet: true
+
+- name: Check the images
+  ansible.builtin.assert:
+    that:
+      - compose_deploy_images | length > 0
+      - compose_deploy_images.keys() | reject('match', '^[A-Za-z_][A-Za-z0-9_]*$') | list | length == 0
+      - compose_deploy_images.values() | map('string') | select('match', '.*[\s\x27]') | list | length == 0
+      - >-
+        not compose_deploy_require_digest
+        or compose_deploy_images.values() | map('string') | reject('match', '^[^@\s]+@sha256:[a-f0-9]{64}$')
+        | list | length == 0
+    fail_msg: >-
+      compose_deploy_images must map compose variable names to image references.
+      {{ 'With compose_deploy_require_digest, each must end in @sha256: and 64 hexadecimal characters: '
+         ~ (compose_deploy_images.values() | map('string') | reject('match', '^[^@\s]+@sha256:[a-f0-9]{64}$')
+            | join(', '))
+         if compose_deploy_require_digest else '' }}
+    quiet: true
+  when: not compose_deploy_rollback
+
+- name: Check the compose variables
+  ansible.builtin.assert:
+    that:
+      - compose_deploy_compose_vars.keys() | reject('match', '^[A-Za-z_][A-Za-z0-9_]*$') | list | length == 0
+      - compose_deploy_compose_vars.values() | map('string') | select('search', '[\n\x27]') | list | length == 0
+      - compose_deploy_compose_vars.keys() | intersect(compose_deploy_images.keys()) | list | length == 0
+      - >-
+        compose_deploy_compose_vars.keys() | list
+        | intersect(['COMPOSE_PROJECT_NAME', 'COMPOSE_FILE', 'COMPOSE_PATH_SEPARATOR']) | length == 0
+    fail_msg: >-
+      compose_deploy_compose_vars names must be variable names not used by compose_deploy_images or COMPOSE_FILE,
+      COMPOSE_PROJECT_NAME and COMPOSE_PATH_SEPARATOR, and values may not hold a single quote or a new line.
+    quiet: true
+
+- name: Check the registries
+  ansible.builtin.assert:
+    that:
+      - item.host | length > 0
+      - item.username | length > 0
+      - item.password | length > 0
+    fail_msg: Each registry needs a host, a username and a password.
+    quiet: true
+  loop: "{{ compose_deploy_registries }}"
+  loop_control:
+    label: "{{ item.host }}"
+  no_log: true
+
+- name: Check the services and the migrate command
+  ansible.builtin.assert:
+    that:
+      - compose_deploy_services | length > 0
+      - >-
+        compose_deploy_migrate | length == 0
+        or ((compose_deploy_migrate.service | default('') | length > 0)
+            and (compose_deploy_migrate.command | default([]) | length > 0))
+      - compose_deploy_keep_releases >= 2
+      - compose_deploy_wait_timeout > 0
+      - compose_deploy_logs_tail > 0
+    fail_msg: >-
+      compose_deploy_services must list at least one service, compose_deploy_migrate must be empty or give a
+      service and a command, compose_deploy_keep_releases must be 2 or more, and the timeouts above 0.
+    quiet: true
+
+- name: Check that every hook is an existing task file given by an absolute path
+  ansible.builtin.assert:
+    that:
+      - item.value is abs
+      - item.value is file
+    fail_msg: "compose_deploy_hook_{{ item.key }} must be the absolute path of a task file on the controller."
+    quiet: true
+  loop: >-
+    {{ {
+      'before_pull': compose_deploy_hook_before_pull,
+      'before_start': compose_deploy_hook_before_start,
+      'after_migrate': compose_deploy_hook_after_migrate,
+      'switch_traffic': compose_deploy_hook_switch_traffic,
+      'after_healthy': compose_deploy_hook_after_healthy,
+      'on_failure': compose_deploy_hook_on_failure,
+    } | dict2items | selectattr('value', 'truthy') | list }}
+  loop_control:
+    label: "{{ item.key }}"

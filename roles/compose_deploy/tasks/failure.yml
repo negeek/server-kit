@@ -1,0 +1,103 @@
+---
+# Runs when a step after the lock fails: the marker for going back, the on_failure hook, the recent
+# logs of the services that failed, then the deploy stops. Nothing is rolled back automatically.
+# Unlocking follows.
+
+- name: Keep what failed
+  ansible.builtin.set_fact:
+    compose_deploy__failed_task: "{{ ansible_failed_task.name | default('an unknown step') }}"
+    compose_deploy__failed_message: >-
+      {{ ([ansible_failed_result.msg | default('')]
+          + (ansible_failed_result.results | default([]) | selectattr('failed', 'defined') | selectattr('failed')
+             | map(attribute='msg', default='') | list)
+          + (ansible_failed_result.stderr_lines | default([]))[-5:])
+         | select | join(' ') }}
+
+# Going back reads this marker to return to the current release, the last one that worked.
+- name: Leave the marker of a failed deploy
+  when: compose_deploy__files_started
+  block:
+    - name: Make the releases folder
+      ansible.builtin.file:
+        path: "{{ compose_deploy__releases }}"
+        state: directory
+        mode: "0700"
+
+    - name: Write the marker of a failed deploy
+      ansible.builtin.copy:
+        content: |
+          {{ {
+            'release_id': compose_deploy__release_id,
+            'step': compose_deploy__failed_task,
+            'failed_at': now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ'),
+            'going_back': compose_deploy_rollback,
+          } | to_nice_json }}
+        dest: "{{ compose_deploy__marker }}"
+        mode: "0600"
+  rescue:
+    - name: Warn that the marker could not be written
+      ansible.builtin.debug:
+        msg: "Could not write {{ compose_deploy__marker }}: {{ ansible_failed_result.msg | default('') }}"
+
+- name: Run the on_failure hook
+  when: compose_deploy_hook_on_failure | length > 0
+  block:
+    - name: Run the on_failure hook
+      ansible.builtin.include_tasks: hooks.yml
+      vars:
+        compose_deploy__hook: on_failure
+  rescue:
+    - name: Warn that the on_failure hook failed too
+      ansible.builtin.debug:
+        msg: "The on_failure hook failed: {{ ansible_failed_result.msg | default('') }}"
+
+- name: Print the logs of the services that failed
+  when: compose_deploy__containers_touched
+  block:
+    - name: List the project's containers
+      ansible.builtin.command:
+        argv: "{{ compose_deploy__compose + ['ps', '--all', '--format', 'json'] }}"
+        chdir: "{{ compose_deploy_path }}"
+      register: compose_deploy__ps
+      changed_when: false
+      failed_when: false
+
+    # Newer compose prints one object per line, older compose one list.
+    - name: Read the containers' state
+      ansible.builtin.set_fact:
+        compose_deploy__containers: >-
+          {{ (compose_deploy__ps.stdout | from_json) if (compose_deploy__ps.stdout | trim).startswith('[')
+             else (compose_deploy__ps.stdout_lines | select | map('from_json') | list) }}
+
+    - name: Find the services that stopped or are not healthy
+      ansible.builtin.set_fact:
+        compose_deploy__failed_services: >-
+          {{ ((compose_deploy__containers | rejectattr('State', 'eq', 'running')
+               | rejectattr('ExitCode', 'eq', 0) | map(attribute='Service') | list)
+             + (compose_deploy__containers | selectattr('Health', 'defined')
+               | selectattr('Health', 'in', ['unhealthy', 'starting']) | map(attribute='Service') | list))
+             | unique }}
+
+    - name: Read the recent logs
+      ansible.builtin.command:
+        argv: >-
+          {{ compose_deploy__compose + ['logs', '--no-color', '--timestamps', '--tail', compose_deploy_logs_tail | string]
+             + (compose_deploy__failed_services or (compose_deploy_data_services + compose_deploy_services)) }}
+        chdir: "{{ compose_deploy_path }}"
+      register: compose_deploy__logs
+      changed_when: false
+      failed_when: false
+
+    - name: Show the recent logs of the services that failed
+      ansible.builtin.debug:
+        msg: >-
+          {{ ['Services: ' ~ (compose_deploy__failed_services or (compose_deploy_data_services + compose_deploy_services))
+              | join(', ')]
+             + compose_deploy__logs.stdout_lines + compose_deploy__logs.stderr_lines }}
+
+- name: Stop the deploy
+  ansible.builtin.fail:
+    msg: >-
+      The deploy of {{ compose_deploy_project_name }} failed at "{{ compose_deploy__failed_task }}".
+      {{ compose_deploy__failed_message | trim }}
+      Nothing was rolled back. Fix it and deploy again, or go back with compose_deploy_rollback.

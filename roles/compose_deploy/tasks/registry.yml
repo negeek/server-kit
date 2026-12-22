@@ -1,0 +1,57 @@
+---
+# Registry sign ins go into a throwaway Docker folder, removed right after pulling, so the
+# credentials never stay on the server and never touch the user's own Docker settings.
+
+- name: Make a throwaway Docker folder for the registry sign ins
+  ansible.builtin.command:
+    argv: [mktemp, -d, -t, compose-deploy-docker.XXXXXXXXXX]
+  register: compose_deploy__docker_config_made
+  changed_when: true
+
+- name: Remember the throwaway Docker folder
+  ansible.builtin.set_fact:
+    compose_deploy__docker_config: "{{ compose_deploy__docker_config_made.stdout }}"
+
+- name: Look for the user's Docker command line plugins
+  ansible.builtin.stat:
+    path: ~/.docker/cli-plugins
+    get_checksum: false
+    get_mime: false
+    get_attributes: false
+  register: compose_deploy__cli_plugins
+
+# Docker looks for plugins such as compose in the Docker folder, so one installed for this
+# user only would be missing without the link.
+- name: Link the user's Docker command line plugins into the throwaway folder
+  ansible.builtin.file:
+    src: "{{ compose_deploy__cli_plugins.stat.path }}"
+    dest: "{{ compose_deploy__docker_config }}/cli-plugins"
+    state: link
+  when: compose_deploy__cli_plugins.stat.exists
+
+- name: Sign in to each registry
+  ansible.builtin.command:
+    argv: [docker, login, "{{ item.host }}", --username, "{{ item.username }}", --password-stdin]
+    stdin: "{{ item.password }}"
+  environment:
+    DOCKER_CONFIG: "{{ compose_deploy__docker_config }}"
+  loop: "{{ compose_deploy_registries }}"
+  loop_control:
+    label: "{{ item.host }}"
+  register: compose_deploy__logins
+  # Writes credentials only into the throwaway folder, removed after pulling.
+  changed_when: false
+  # The output is hidden, since the task holds the password. The next task shows why a sign in failed.
+  failed_when: false
+  no_log: true
+
+- name: Stop when a sign in failed
+  ansible.builtin.fail:
+    msg: >-
+      Could not sign in to
+      {{ compose_deploy__failed_logins | map(attribute='item.host')
+         | zip(compose_deploy__failed_logins | map(attribute='stderr', default='') | map('trim'))
+         | map('join', ' (') | join('), ') }}).
+  vars:
+    compose_deploy__failed_logins: "{{ compose_deploy__logins.results | default([]) | rejectattr('rc', 'eq', 0) | list }}"
+  when: compose_deploy__failed_logins | length > 0

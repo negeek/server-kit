@@ -1,0 +1,12 @@
+# Written by server-kit's vps_bootstrap role. Changes made here are replaced on its next run.
+# The name starts with 00 so these settings come first: the SSH server keeps the first value it reads.
+{% if vps_bootstrap_ssh_key_only | bool %}
+PubkeyAuthentication yes
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+AuthenticationMethods publickey
+{% endif %}
+PermitRootLogin {{ vps_bootstrap_permit_root_login }}
+{% for line in vps_bootstrap_ssh_extra_lines %}
+{{ line }}
+{% endfor %}

@@ -1,0 +1,5 @@
+---
+- name: Release the deploy lock
+  ansible.builtin.file:
+    path: "{{ compose_deploy__lock }}"
+    state: absent

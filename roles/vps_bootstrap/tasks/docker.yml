@@ -1,0 +1,93 @@
+---
+# Docker is installed only when the server has none. Installing Ubuntu's docker.io over Docker's own
+# docker-ce would remove docker-ce and stop every container, so an existing Docker is never touched.
+
+- name: List the installed Docker packages
+  ansible.builtin.command:
+    argv: >-
+      {{ ['dpkg-query', '--show', '--showformat=${Package} ${db:Status-Abbrev}\n']
+         + ['docker-ce', 'docker-ce-cli', 'docker.io', 'moby-engine', 'docker-engine', 'docker-ee'] }}
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: vps_bootstrap__docker_dpkg
+
+- name: Look for a docker command outside the package manager
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - /usr/bin/docker
+    - /usr/local/bin/docker
+    - /snap/bin/docker
+  register: vps_bootstrap__docker_binaries
+
+- name: Decide whether the server already has Docker
+  ansible.builtin.set_fact:
+    # dpkg's status: a second letter "i" means installed.
+    vps_bootstrap__docker_packages: >-
+      {{ vps_bootstrap__docker_dpkg.stdout_lines | select('match', '^\S+ .i') | map('split', ' ') | map('first')
+         | list }}
+    vps_bootstrap__docker_found: >-
+      {{ (vps_bootstrap__docker_dpkg.stdout_lines | select('match', '^\S+ .i') | list | length > 0)
+         or (vps_bootstrap__docker_binaries.results | selectattr('stat.exists') | list | length > 0) }}
+
+- name: Stop when there is no Docker and installing it is off
+  ansible.builtin.fail:
+    msg: >-
+      The server has no Docker and vps_bootstrap_docker_install is never. Install Docker yourself, or set
+      vps_bootstrap_docker_install to auto.
+  when:
+    - not vps_bootstrap__docker_found
+    - vps_bootstrap_docker_install == 'never'
+
+- name: Install Ubuntu's Docker and Compose, because the server has none
+  ansible.builtin.apt:
+    name: [docker.io, docker-compose-v2]
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  register: vps_bootstrap__docker_installed
+  when: not vps_bootstrap__docker_found
+
+- name: Start the Docker this role installed, and start it on boot
+  ansible.builtin.systemd_service:
+    name: docker
+    state: started
+    enabled: true
+  when:
+    - not vps_bootstrap__docker_found
+    # In check mode the package is not installed, so there is no service to look at.
+    - not (ansible_check_mode and vps_bootstrap__docker_installed is changed)
+
+- name: Ask the Docker daemon about itself
+  ansible.builtin.command:
+    argv: [docker, info, --format, json]
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: vps_bootstrap__docker_info_result
+  when: not (ansible_check_mode and vps_bootstrap__docker_installed is changed)
+
+- name: Stop when Docker is installed but its daemon does not answer
+  ansible.builtin.fail:
+    msg: >-
+      Docker is installed ({{ vps_bootstrap__docker_packages | join(', ') or 'a docker command was found' }})
+      but its daemon does not answer: {{ vps_bootstrap__docker_info_result.stderr | default('') | trim }}.
+      This role never starts or restarts an existing Docker. Start it yourself, then run the role again.
+  when:
+    - vps_bootstrap__docker_info_result is not skipped
+    - >-
+      vps_bootstrap__docker_info_result.rc != 0
+      or (vps_bootstrap__docker_info_result.stdout | from_json).ServerErrors | default([]) | length > 0
+
+- name: Remember what Docker said
+  ansible.builtin.set_fact:
+    vps_bootstrap__docker_info: >-
+      {{ vps_bootstrap__docker_info_result.stdout | from_json
+         if vps_bootstrap__docker_info_result is not skipped else {} }}
+
+- name: Make sure the docker group exists
+  ansible.builtin.group:
+    name: docker
+    system: true
+    state: present

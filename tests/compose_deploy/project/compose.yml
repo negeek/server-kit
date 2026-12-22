@@ -1,0 +1,27 @@
+# The toy project deployed by the compose_deploy tests.
+services:
+  data:
+    image: ${DATA_IMAGE:?}
+    init: true
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/ready"]
+      interval: 1s
+      retries: 5
+
+  app:
+    image: ${APP_IMAGE:?}
+    init: true
+    user: ${RUN_USER:?}
+    env_file: app.env
+    depends_on:
+      data:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${APP_PORT:?}:8080"
+    volumes:
+      - ./state:/state
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health"]
+      interval: 1s
+      timeout: 2s
+      retries: 3

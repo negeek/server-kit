@@ -1,0 +1,90 @@
+---
+# Going back returns to the last release that worked, without migrating:
+# - after a failed deploy, which leaves the marker .releases/failed, that is the current release,
+# - otherwise it is the release before the current one.
+
+- name: Look for the marker a failed deploy leaves
+  ansible.builtin.slurp:
+    src: "{{ compose_deploy__marker }}"
+  register: compose_deploy__marker_raw
+  failed_when: false
+
+- name: Look up the current release
+  ansible.builtin.stat:
+    path: "{{ compose_deploy__releases }}/current"
+    follow: false
+    get_checksum: false
+    get_mime: false
+    get_attributes: false
+  register: compose_deploy__current_link
+
+- name: Choose the release to go back to
+  ansible.builtin.set_fact:
+    compose_deploy__failure: >-
+      {{ (compose_deploy__marker_raw.content | b64decode | from_json)
+         if compose_deploy__marker_raw.content is defined else {} }}
+    compose_deploy__target_link: "{{ 'current' if compose_deploy__marker_raw.content is defined else 'previous' }}"
+    compose_deploy__current_id: >-
+      {{ compose_deploy__current_link.stat.lnk_target | default('') | regex_replace('\.json$', '') }}
+
+- name: Read the release to go back to
+  ansible.builtin.slurp:
+    src: "{{ compose_deploy__releases }}/{{ compose_deploy__target_link }}"
+  register: compose_deploy__target_raw
+  failed_when: false
+
+- name: Refuse to go back when there is no release to go back to
+  ansible.builtin.fail:
+    msg: >-
+      {{ ('The last deploy failed and no release has worked yet: '
+          if compose_deploy__failure | length > 0 else 'There is no previous release: ')
+         ~ compose_deploy__releases ~ '/' ~ compose_deploy__target_link ~ ' is missing.' }}
+  when: compose_deploy__target_raw.content is not defined
+
+- name: Read the release record
+  ansible.builtin.set_fact:
+    compose_deploy__target: "{{ compose_deploy__target_raw.content | b64decode | from_json }}"
+
+- name: Check the images of the release to go back to
+  ansible.builtin.assert:
+    that:
+      - compose_deploy__target.images | default({}) | length > 0
+      - >-
+        not compose_deploy_require_digest
+        or compose_deploy__target.images.values() | reject('match', '^[^@\s]+@sha256:[a-f0-9]{64}$')
+        | list | length == 0
+    fail_msg: >-
+      The release {{ compose_deploy__target.id | default('') }} has no images, or with
+      compose_deploy_require_digest one of its images is not given by digest.
+    quiet: true
+
+- name: Look for the env file of the release to go back to
+  ansible.builtin.stat:
+    path: "{{ compose_deploy__releases }}/{{ compose_deploy__target.env_copy }}"
+    get_checksum: false
+    get_mime: false
+    get_attributes: false
+  register: compose_deploy__target_env
+  when: compose_deploy__target.env_copy | default('') | length > 0
+
+- name: Refuse to go back when its env file is missing
+  ansible.builtin.fail:
+    msg: "The copy of the env file of release {{ compose_deploy__target.id }} is missing."
+  when:
+    - compose_deploy__target.env_copy | default('') | length > 0
+    - not compose_deploy__target_env.stat.exists
+
+- name: Go back to the release
+  ansible.builtin.set_fact:
+    compose_deploy__images: "{{ compose_deploy__target.images }}"
+    compose_deploy__rollback_env: >-
+      {{ (compose_deploy__releases ~ '/' ~ compose_deploy__target.env_copy)
+         if compose_deploy__target.env_copy | default('') | length > 0 else '' }}
+    compose_deploy__rollback_to: "{{ compose_deploy__target.id }}"
+    compose_deploy__rollback_of: >-
+      {{ compose_deploy__failure.release_id if compose_deploy__failure | length > 0 else compose_deploy__current_id }}
+    compose_deploy__rollback_reason: >-
+      {{ ('The deploy of release ' ~ compose_deploy__failure.release_id ~ ' failed at "' ~ compose_deploy__failure.step
+          ~ '" on ' ~ compose_deploy__failure.failed_at ~ ', so going back to the last release that worked.')
+         if compose_deploy__failure | length > 0
+         else ('Going back to the release before ' ~ compose_deploy__current_id ~ '.') }}

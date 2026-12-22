@@ -1,0 +1,27 @@
+---
+- name: Install unattended-upgrades
+  ansible.builtin.apt:
+    name: unattended-upgrades
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Check for updates and install them every day
+  ansible.builtin.copy:
+    dest: "{{ vps_bootstrap__auto_upgrades_file }}"
+    content: |
+      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Unattended-Upgrade "1";
+    owner: root
+    group: root
+    mode: "0644"
+    validate: apt-config --config-file %s dump
+
+- name: Install security updates only, keep Docker's packages out, and set the reboot rule
+  ansible.builtin.template:
+    src: unattended_upgrades.conf.j2
+    dest: "{{ vps_bootstrap__unattended_upgrades_file }}"
+    owner: root
+    group: root
+    mode: "0644"
+    validate: apt-config --config-file %s dump

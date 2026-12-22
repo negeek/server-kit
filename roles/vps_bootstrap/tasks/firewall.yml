@@ -1,0 +1,139 @@
+---
+# The lock-out safety: SSH's real ports are allowed before anything else. Turning the firewall on, or
+# changing its default to deny, happens only with a timer on the server that undoes it after some minutes.
+# The timer is stopped only after a fresh login from the controller works. Adding allow rules alone
+# cannot shut anyone out, so a firewall that is already on and denying needs no timer.
+
+- name: Install ufw
+  ansible.builtin.apt:
+    name: ufw
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  register: vps_bootstrap__ufw_installed
+
+- name: Read the firewall's state and defaults
+  when: not (ansible_check_mode and vps_bootstrap__ufw_installed is changed)
+  block:
+    - name: Read whether the firewall is on
+      ansible.builtin.command: ufw status
+      changed_when: false
+      check_mode: false
+      register: vps_bootstrap__ufw_status
+
+    - name: Read the firewall's default policies
+      ansible.builtin.slurp:
+        src: /etc/default/ufw
+      register: vps_bootstrap__ufw_defaults
+
+- name: Work out the rules and whether the change needs the safety timer
+  vars:
+    vps_bootstrap__ufw_policy_words:
+      ACCEPT: allow
+      DROP: deny
+      REJECT: reject
+    vps_bootstrap__ufw_input_policy: >-
+      {{ vps_bootstrap__ufw_defaults.content | default('') | b64decode
+         | regex_findall('(?m)^DEFAULT_INPUT_POLICY="?([A-Z]+)"?') | first | default('DROP') }}
+  ansible.builtin.set_fact:
+    vps_bootstrap__ufw_active: "{{ vps_bootstrap__ufw_status.stdout | default('') is search('Status: active') }}"
+    vps_bootstrap__ufw_old_policy: "{{ vps_bootstrap__ufw_policy_words[vps_bootstrap__ufw_input_policy] | default('deny') }}"
+    vps_bootstrap__ufw_rules: >-
+      {{ (vps_bootstrap__ssh_ports | map('regex_replace', '$', '/tcp') | list)
+         + (vps_bootstrap_firewall_ports | map('string')
+            | map('regex_replace', '^([0-9]+)$', '\1/tcp') | list) }}
+
+- name: Allow SSH's own ports first, then the listed ports
+  ansible.builtin.command:
+    argv: [ufw, allow, "{{ item }}"]
+  loop: "{{ vps_bootstrap__ufw_rules | unique }}"
+  register: vps_bootstrap__ufw_allow
+  changed_when: vps_bootstrap__ufw_allow.stdout is search('Rules? (added|updated)')
+
+- name: Deny incoming by default and turn the firewall on, with the safety timer
+  when: not vps_bootstrap__ufw_active or vps_bootstrap__ufw_old_policy != 'deny'
+  block:
+    - name: Start the timer that undoes this change unless a fresh login works
+      ansible.builtin.include_tasks: firewall_timer.yml
+      vars:
+        # Undo only what this run changes: switch the firewall off if it was off, or put the old default back.
+        vps_bootstrap__firewall_undo: >-
+          {{ ['/usr/sbin/ufw', 'default', vps_bootstrap__ufw_old_policy, 'incoming']
+             if vps_bootstrap__ufw_active else ['/usr/sbin/ufw', '--force', 'disable'] }}
+
+    - name: Deny incoming connections by default
+      ansible.builtin.command:
+        argv: [ufw, default, deny, incoming]
+      changed_when: true
+      when: vps_bootstrap__ufw_old_policy != 'deny'
+
+    - name: Turn the firewall on
+      ansible.builtin.command:
+        argv: [ufw, --force, enable]
+      changed_when: true
+      when: not vps_bootstrap__ufw_active
+
+    - name: Prove fresh logins still work with the firewall on
+      ansible.builtin.include_tasks: verify_login.yml
+      when: not ansible_check_mode
+
+    - name: Stop the rollback timer, since access is proven
+      ansible.builtin.command:
+        argv: [systemctl, stop, "{{ vps_bootstrap__firewall_timer_unit }}.timer"]
+      changed_when: true
+
+  rescue:
+    - name: Switch the firewall off again, as it was
+      ansible.builtin.command:
+        argv: [ufw, --force, disable]
+      changed_when: true
+      when: not vps_bootstrap__ufw_active
+
+    - name: Put the old default policy back
+      ansible.builtin.command:
+        argv: [ufw, default, "{{ vps_bootstrap__ufw_old_policy }}", incoming]
+      changed_when: true
+      when: vps_bootstrap__ufw_active
+
+    - name: Stop the rollback timer, since the change is already undone
+      ansible.builtin.command:
+        argv: [systemctl, stop, "{{ vps_bootstrap__firewall_timer_unit }}.timer"]
+      changed_when: false
+      failed_when: false
+
+    - name: Stop, because the firewall change failed
+      ansible.builtin.fail:
+        msg: >-
+          The firewall change was undone, because "{{ ansible_failed_task.name }}" failed:
+          {{ ansible_failed_result.msg | default('') }}.
+          SSH's ports seen on the server: {{ vps_bootstrap__ssh_ports | join(', ') }}. Check rules added
+          by hand that deny the controller ("ufw status numbered").
+
+- name: List containers whose published ports skip the firewall
+  ansible.builtin.command:
+    argv: [docker, ps, --format, json]
+  changed_when: false
+  check_mode: false
+  register: vps_bootstrap__docker_ports
+  when: vps_bootstrap__docker_info | length > 0
+
+- name: Find ports published on every address that are not in the firewall's list
+  vars:
+    vps_bootstrap__allowed_ports: "{{ vps_bootstrap__ufw_rules | map('split', '/') | map('first') | list }}"
+  ansible.builtin.set_fact:
+    vps_bootstrap__open_docker_ports: >-
+      {% set found = [] -%}
+      {% for container in vps_bootstrap__docker_ports.stdout_lines | default([]) | map('from_json') -%}
+      {% for port in container.Ports | default('') | regex_findall('(?:0\.0\.0\.0|\[::\]|::):([0-9]+)') | unique -%}
+      {% if port not in vps_bootstrap__allowed_ports %}{% set _ = found.append(container.Names ~ ' port ' ~ port) %}{% endif -%}
+      {% endfor -%}
+      {% endfor -%}
+      {{ found | join(', ') }}
+
+- name: Warn about Docker ports the firewall does not cover
+  ansible.builtin.debug:
+    msg: >-
+      Warning: Docker publishes these ports on every address, and Docker's own rules let traffic reach them
+      before ufw sees it, so the firewall does not close them: {{ vps_bootstrap__open_docker_ports }}.
+      Publish them on 127.0.0.1 only (such as "127.0.0.1:5432:5432") if they are not meant to be public.
+  when: vps_bootstrap__open_docker_ports | length > 0

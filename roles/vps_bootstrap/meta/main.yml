@@ -1,0 +1,17 @@
+---
+galaxy_info:
+  author: negeek
+  description: Sets up an Ubuntu server for Docker Compose deploys, safely and more than once.
+  license: MIT
+  min_ansible_version: "2.22"
+  platforms:
+    - name: Ubuntu
+      versions:
+        - jammy
+        - noble
+  galaxy_tags:
+    - docker
+    - ssh
+    - firewall
+    - ubuntu
+dependencies: []

@@ -1,0 +1,21 @@
+---
+# Fixed names the role uses on the server. Not meant to be changed.
+vps_bootstrap__sshd_drop_in: /etc/ssh/sshd_config.d/00-server-kit.conf
+vps_bootstrap__firewall_timer_unit: server-kit-firewall-rollback
+vps_bootstrap__swappiness_file: /etc/sysctl.d/60-server-kit-swap.conf
+vps_bootstrap__auto_upgrades_file: /etc/apt/apt.conf.d/20auto-upgrades
+vps_bootstrap__unattended_upgrades_file: /etc/apt/apt.conf.d/52server-kit-unattended-upgrades
+vps_bootstrap__docker_daemon_file: /etc/docker/daemon.json
+# Packages whose upgrade restarts Docker, and with it every container without live-restore.
+vps_bootstrap__docker_package_names:
+  - docker.io
+  - docker-ce
+  - docker-ce-cli
+  - docker-ce-rootless-extras
+  - docker-buildx
+  - docker-buildx-plugin
+  - docker-compose-v2
+  - docker-compose-plugin
+  - containerd
+  - containerd.io
+  - runc

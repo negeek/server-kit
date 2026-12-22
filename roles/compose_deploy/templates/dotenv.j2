@@ -1,0 +1,10 @@
+# Written by the compose_deploy role at every deploy, so docker compose run by hand in this folder
+# uses the same project, files and images. Do not edit it: the next deploy replaces it.
+COMPOSE_PROJECT_NAME='{{ compose_deploy_project_name }}'
+COMPOSE_FILE='{{ compose_deploy_compose_files | join(':') }}'
+{% for name, value in compose_deploy__images | dictsort %}
+{{ name }}='{{ value }}'
+{% endfor %}
+{% for name, value in compose_deploy_compose_vars | dictsort %}
+{{ name }}='{{ value }}'
+{% endfor %}

@@ -1,0 +1,40 @@
+---
+# Every variable is described in this role's README.md and checked by meta/argument_specs.yml.
+# Required, with no default: compose_deploy_path, compose_deploy_project_name, compose_deploy_files,
+# compose_deploy_services, and compose_deploy_images unless going back.
+
+compose_deploy_compose_files:
+  - compose.yml
+
+compose_deploy_env_src: ""
+compose_deploy_env_dest: app.env
+
+compose_deploy_images: {}
+compose_deploy_require_digest: true
+compose_deploy_compose_vars: {}
+
+compose_deploy_registries: []
+
+compose_deploy_pull_services: []
+compose_deploy_data_services: []
+compose_deploy_migrate: {}
+compose_deploy_wait_timeout: 180
+
+compose_deploy_health_urls: []
+compose_deploy_health_retries: 24
+compose_deploy_health_delay: 5
+
+compose_deploy_keep_releases: 5
+compose_deploy_prune_filters: []
+
+compose_deploy_rollback: false
+
+compose_deploy_logs_tail: 100
+compose_deploy_lock_note: ""
+
+compose_deploy_hook_before_pull: ""
+compose_deploy_hook_before_start: ""
+compose_deploy_hook_after_migrate: ""
+compose_deploy_hook_switch_traffic: ""
+compose_deploy_hook_after_healthy: ""
+compose_deploy_hook_on_failure: ""

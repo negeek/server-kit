@@ -1,0 +1,51 @@
+---
+# Proves that brand new SSH connections from the controller work: the operator as the login user, and the
+# deploy user with Docker and Compose. Ansible's own connection is reused between tasks, so it would not
+# notice a lock-out by itself.
+
+- name: Wait for the SSH port to answer from the controller
+  ansible.builtin.wait_for:
+    host: "{{ vps_bootstrap__ssh_host }}"
+    port: "{{ hostvars[inventory_hostname].ansible_port | default(22) | int }}"
+    timeout: 30
+  delegate_to: localhost
+  become: false
+
+- name: Log in afresh as the login user with the operator key
+  ansible.builtin.command:
+    argv: >-
+      {{ vps_bootstrap__ssh_command
+         + ['-i', vps_bootstrap_operator_identity_file | expanduser, '-l', vps_bootstrap__login_user,
+            vps_bootstrap__ssh_host, 'true'] }}
+  delegate_to: localhost
+  become: false
+  changed_when: false
+  failed_when: false
+  register: vps_bootstrap__operator_login
+
+- name: Log in afresh as the deploy user and reach Docker
+  ansible.builtin.command:
+    argv: >-
+      {{ vps_bootstrap__ssh_command
+         + ['-i', vps_bootstrap_deploy_identity_file | expanduser, '-l', vps_bootstrap_deploy_user,
+            vps_bootstrap__ssh_host, 'docker info > /dev/null && docker compose version > /dev/null'] }}
+  delegate_to: localhost
+  become: false
+  changed_when: false
+  failed_when: false
+  register: vps_bootstrap__deploy_login
+
+- name: Stop when a fresh login failed
+  ansible.builtin.assert:
+    that:
+      - vps_bootstrap__operator_login.rc == 0
+      - vps_bootstrap__deploy_login.rc == 0
+    fail_msg: >-
+      A fresh SSH login from the controller failed.
+      Operator ({{ vps_bootstrap__login_user }}): {{ 'works' if vps_bootstrap__operator_login.rc == 0
+      else vps_bootstrap__operator_login.stderr | trim }}.
+      Deploy user ({{ vps_bootstrap_deploy_user }}, with docker info and docker compose version):
+      {{ 'works' if vps_bootstrap__deploy_login.rc == 0 else (vps_bootstrap__deploy_login.stderr
+      or vps_bootstrap__deploy_login.stdout) | trim }}.
+      Check the private keys given, and that the controller's known hosts file holds the server's host key.
+    quiet: true

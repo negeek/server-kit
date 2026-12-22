@@ -1,0 +1,10 @@
+---
+# Runs the role against this machine. run.sh gives the variables and checks the result.
+- name: Deploy a toy project with compose_deploy
+  hosts: target
+  gather_facts: false
+  # A home of the test's own, so the user's Docker settings are never read or changed.
+  environment:
+    HOME: "{{ test_home }}"
+  roles:
+    - role: negeek.server_kit.compose_deploy

@@ -1,0 +1,6 @@
+---
+profile: production
+
+skip_list:
+  # ansible-lint's list of supported ansible-core versions ends before 2.22, which this collection needs.
+  - meta-runtime[unsupported-version]

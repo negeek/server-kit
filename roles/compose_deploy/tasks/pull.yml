@@ -1,0 +1,33 @@
+---
+- name: List the images on the server before pulling
+  ansible.builtin.command:
+    argv: [docker, image, ls, --all, --quiet, --no-trunc]
+  register: compose_deploy__images_before
+  changed_when: false
+
+- name: Pull the images
+  ansible.builtin.command:
+    argv: "{{ compose_deploy__compose + ['pull'] + compose_deploy_pull_services }}"
+    chdir: "{{ compose_deploy_path }}"
+  environment:
+    DOCKER_CONFIG: "{{ compose_deploy__docker_config }}"
+  # Compose prints the same lines whether or not an image was new, so the next task compares
+  # the images on the server before and after, and reports the change.
+  changed_when: false
+
+- name: Report whether the pull brought new images
+  ansible.builtin.command:
+    argv: [docker, image, ls, --all, --quiet, --no-trunc]
+  register: compose_deploy__images_after
+  changed_when: >-
+    (compose_deploy__images_after.stdout_lines | sort | unique)
+    != (compose_deploy__images_before.stdout_lines | sort | unique)
+
+- name: Sign out of the registries by removing the throwaway Docker folder
+  ansible.builtin.file:
+    path: "{{ compose_deploy__docker_config }}"
+    state: absent
+
+- name: Forget the throwaway Docker folder
+  ansible.builtin.set_fact:
+    compose_deploy__docker_config: ""

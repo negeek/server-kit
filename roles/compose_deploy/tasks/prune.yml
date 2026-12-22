@@ -1,0 +1,11 @@
+---
+# Only after a healthy release, and only images matching the project's filters, so the images of
+# other projects on the server are never touched. Older images stay in the registry for going back.
+
+- name: Remove the unused images that match the filters
+  ansible.builtin.command:
+    argv: >-
+      {{ ['docker', 'image', 'prune', '--all', '--force']
+         + (['--filter'] | product(compose_deploy_prune_filters) | map('list') | flatten) }}
+  register: compose_deploy__prune
+  changed_when: compose_deploy__prune.stdout is search('(?m)^(untagged|deleted):', ignorecase=true)

@@ -1,0 +1,19 @@
+---
+# Runs once with the new image while the old version still serves, so a migration must work
+# with the code before it.
+
+- name: Run the migrate command once
+  ansible.builtin.command:
+    argv: >-
+      {{ compose_deploy__compose
+         + ['run', '--rm', '--no-deps', '--no-TTY', '--pull', 'never', compose_deploy_migrate.service]
+         + compose_deploy_migrate.command }}
+    chdir: "{{ compose_deploy_path }}"
+  register: compose_deploy__migrate
+  changed_when: >-
+    (compose_deploy_migrate.unchanged_output | default('') | length == 0)
+    or (compose_deploy_migrate.unchanged_output not in compose_deploy__migrate.stdout)
+
+- name: Note that this release migrated
+  ansible.builtin.set_fact:
+    compose_deploy__migrated: true

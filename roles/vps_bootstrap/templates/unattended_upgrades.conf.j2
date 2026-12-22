@@ -1,0 +1,24 @@
+// Written by server-kit's vps_bootstrap role. Changes made here are replaced on its next run.
+// Loaded after Ubuntu's 50unattended-upgrades, so these values win.
+
+// Security updates only.
+#clear Unattended-Upgrade::Allowed-Origins;
+Unattended-Upgrade::Allowed-Origins {
+    "${distro_id}:${distro_codename}-security";
+    "${distro_id}ESMApps:${distro_codename}-apps-security";
+    "${distro_id}ESM:${distro_codename}-infra-security";
+};
+{% if vps_bootstrap_hold_docker_packages | bool %}
+
+// Upgrading these restarts Docker. Upgrade them by hand, at a time you choose.
+Unattended-Upgrade::Package-Blacklist {
+{% for package in vps_bootstrap__docker_package_names %}
+    "^{{ package }}$";
+{% endfor %}
+};
+{% endif %}
+
+Unattended-Upgrade::Automatic-Reboot "{{ 'true' if vps_bootstrap_auto_reboot | bool else 'false' }}";
+{% if vps_bootstrap_auto_reboot | bool %}
+Unattended-Upgrade::Automatic-Reboot-Time "{{ vps_bootstrap_auto_reboot_time }}";
+{% endif %}

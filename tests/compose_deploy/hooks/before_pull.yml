@@ -1,0 +1,7 @@
+---
+- name: Mark that the before_pull hook ran
+  ansible.builtin.lineinfile:
+    path: "{{ test_markers }}"
+    line: "{{ test_run }} before_pull"
+    create: true
+    mode: "0644"

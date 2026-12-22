@@ -1,0 +1,23 @@
+---
+namespace: negeek
+name: server_kit
+version: 1.0.0
+readme: README.md
+authors:
+  - negeek
+description: >-
+  Neutral roles to set up an Ubuntu server for Docker Compose and deploy a version to it.
+license:
+  - MIT
+tags:
+  - docker
+  - compose
+  - deployment
+  - linux
+  - ubuntu
+dependencies: {}
+repository: https://github.com/negeek/server-kit
+build_ignore:
+  - tests
+  - .gitignore
+  - "*.tar.gz"

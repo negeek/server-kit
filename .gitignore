@@ -1,0 +1,16 @@
+# Built collection archives
+*.tar.gz
+
+# ansible-lint's copy of the collection
+.ansible/
+
+# Local files a project or a person keeps next to the collection
+*.local.yml
+*.retry
+.vault-password*
+
+# Python and editors
+__pycache__/
+.venv/
+.idea/
+.vscode/

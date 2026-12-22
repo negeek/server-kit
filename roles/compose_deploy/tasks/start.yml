@@ -1,0 +1,19 @@
+---
+# Starts the services in compose_deploy__start and waits until they run and report healthy.
+# Images were pulled already, so nothing is pulled or built here.
+
+- name: Note that containers may change from here on
+  ansible.builtin.set_fact:
+    compose_deploy__containers_touched: true
+
+- name: Start and wait for {{ compose_deploy__start | join(', ') }}
+  ansible.builtin.command:
+    argv: >-
+      {{ compose_deploy__compose
+         + ['up', '--detach', '--wait', '--wait-timeout', compose_deploy_wait_timeout | string,
+            '--no-build', '--pull', 'never']
+         + compose_deploy__start }}
+    chdir: "{{ compose_deploy_path }}"
+  register: compose_deploy__up
+  # Compose says Running for a container it left alone, and Creating, Recreated or Started for one it changed.
+  changed_when: (compose_deploy__up.stdout ~ compose_deploy__up.stderr) is search('Creat|Recreat|Start')

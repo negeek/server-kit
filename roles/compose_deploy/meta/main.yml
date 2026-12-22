@@ -1,0 +1,17 @@
+---
+galaxy_info:
+  author: negeek
+  description: Put a version of a Docker Compose project on a server, with a lock, migrations, health checks and going back.
+  license: MIT
+  min_ansible_version: "2.22"
+  platforms:
+    - name: Ubuntu
+      versions:
+        - jammy
+        - noble
+  galaxy_tags:
+    - docker
+    - compose
+    - deploy
+
+dependencies: []
