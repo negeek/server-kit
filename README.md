@@ -30,7 +30,7 @@ The repository is public, so a project installs it straight from GitHub, with no
 collections:
   - name: https://github.com/negeek/server-kit.git
     type: git
-    version: v1.0.0
+    version: v1.0.1
 ```
 
 Install it:
@@ -91,5 +91,7 @@ it `vX.Y.Z`. Never move a tag that a project may already use.
 ## Tests
 
 `tests/vps_bootstrap/run.sh` runs `vps_bootstrap` against a throwaway Ubuntu 24.04 server in a container.
-See the top of the script for what it needs. Lint with `ansible-lint` (the production profile, set in
+See the top of the script for what it needs. It starts with `tests/vps_bootstrap/keys.yml`, the public key
+checks, which need no server and can run on their own. `tests/compose_deploy/run.sh` runs `compose_deploy`
+on the local machine against a toy project. Lint with `ansible-lint` (the production profile, set in
 `.ansible-lint`).

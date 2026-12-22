@@ -6,6 +6,15 @@ vps_bootstrap__swappiness_file: /etc/sysctl.d/60-server-kit-swap.conf
 vps_bootstrap__auto_upgrades_file: /etc/apt/apt.conf.d/20auto-upgrades
 vps_bootstrap__unattended_upgrades_file: /etc/apt/apt.conf.d/52server-kit-unattended-upgrades
 vps_bootstrap__docker_daemon_file: /etc/docker/daemon.json
+# The public key types accepted for the operator and deploy keys.
+vps_bootstrap__key_types:
+  - ssh-ed25519
+  - ssh-rsa
+  - ecdsa-sha2-nistp256
+  - ecdsa-sha2-nistp384
+  - ecdsa-sha2-nistp521
+  - sk-ssh-ed25519@openssh.com
+  - sk-ecdsa-sha2-nistp256@openssh.com
 # Packages whose upgrade restarts Docker, and with it every container without live-restore.
 vps_bootstrap__docker_package_names:
   - docker.io

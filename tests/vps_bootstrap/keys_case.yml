@@ -1,0 +1,37 @@
+---
+# One case of keys.yml: test_case gives the operator key, the deploy keys and the message expected, if any.
+- name: Run the role's key checks for {{ test_case.name }}
+  block:
+    - name: Run the key checks
+      ansible.builtin.include_role:
+        name: negeek.server_kit.vps_bootstrap
+        tasks_from: check_keys.yml
+      vars:
+        vps_bootstrap_operator_key: "{{ test_case.operator }}"
+        vps_bootstrap_deploy_keys: "{{ test_case.deploy }}"
+
+    - name: Note that the keys were accepted
+      ansible.builtin.set_fact:
+        test_failed_task: ""
+        test_messages: []
+  rescue:
+    - name: Keep the step that failed and its message
+      ansible.builtin.set_fact:
+        test_failed_task: "{{ ansible_failed_task.name | default('an unknown step') }}"
+        test_messages: ["{{ ansible_failed_result.msg | default('') }}"]
+
+# A refusal must come from the role's own check, name the key and the reason, and never print a key.
+- name: Check the outcome of {{ test_case.name }}
+  ansible.builtin.assert:
+    that: >-
+      (test_failed_task == '') if test_case.refused | length == 0
+      else (test_failed_task == 'Refuse a public key that is not well formed'
+            and test_messages | length == 1
+            and test_case.refused in test_messages[0]
+            and test_case.reason in test_messages[0]
+            and ([test_case.operator] + test_case.deploy) | map('split') | flatten
+                | select('match', '^[A-Za-z0-9+/=]{20,}$') | select('in', test_messages[0]) | list | length == 0)
+    fail_msg: >-
+      Expected {{ ('a refusal: ' ~ test_case.refused ~ ': ' ~ test_case.reason) if test_case.refused else 'no refusal' }}.
+      Got {{ ('a failure at "' ~ test_failed_task ~ '": ' ~ test_messages | join(' | ')) if test_failed_task else 'no failure' }}.
+    success_msg: "{{ test_case.name }}: {{ test_messages[0] if test_messages else 'accepted' }}"

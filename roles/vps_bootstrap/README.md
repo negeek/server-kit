@@ -9,7 +9,8 @@ Code: `roles/vps_bootstrap/`. Tests: `tests/vps_bootstrap/`.
 ## What it does, in order
 
 1. **Checks** the server is Ubuntu `vps_bootstrap_min_ubuntu` or newer, and the input makes sense. It finds
-   the user Ansible logs in as (the login user) and the ports SSH listens on.
+   the user Ansible logs in as (the login user) and the ports SSH listens on. Every public key must be well
+   formed, see [Public keys](#public-keys).
 2. **Docker.** Installs Ubuntu's `docker.io` and `docker-compose-v2` only when the server has no Docker at
    all: no Docker package (`docker-ce`, `docker.io`, `moby-engine` and the like) and no `docker` command.
    An existing Docker is never replaced, because installing `docker.io` over Docker's own `docker-ce`
@@ -95,6 +96,19 @@ Required ones have no default; Ansible refuses to run without them.
 | `vps_bootstrap_docker_log_max_file` | `3` | Log files kept per container |
 | `vps_bootstrap_restart_docker` | `false` | Restarts Docker when its settings file is newer than the running Docker, so every setting applies now. With `live-restore` on, containers keep running through it |
 | `vps_bootstrap_networks` | `[]` | Docker networks created when missing. One that exists is never changed or deleted |
+
+## Public keys
+
+`vps_bootstrap_operator_key` and each of `vps_bootstrap_deploy_keys` must be one OpenSSH public key, as in a
+`.pub` file: a key type, the key itself in base64, then an optional comment. The key types accepted are
+`ssh-ed25519`, `ssh-rsa`, `ecdsa-sha2-nistp256`, `ecdsa-sha2-nistp384`, `ecdsa-sha2-nistp521`,
+`sk-ssh-ed25519@openssh.com` and `sk-ecdsa-sha2-nistp256@openssh.com`.
+
+Before anything changes on the server, the role checks that the base64 is whole, that the key itself names
+the same type as the one written before it, and that `ssh-keygen` on the controller can read it. So a
+placeholder left in an inventory, such as `ssh-ed25519 REPLACE_WITH_YOUR_PUBLIC_KEY`, or a key cut short when
+copied, stops the role. The message names the key, such as `key 2 of vps_bootstrap_deploy_keys`, and says
+what is wrong, without printing the key.
 
 ## The lock-out safety
 

@@ -23,12 +23,14 @@ Tested with ansible-core 2.22.0, Docker 29 and Compose 5.0.1. The Compose plugin
 7. **Pull.** `docker compose pull`, for `compose_deploy_pull_services` or every service. Then the throwaway folder,
    with the credentials, is removed.
 8. **Hook `before_start`.**
-9. **Data services.** `compose_deploy_data_services` are started with `up --detach --wait`, when given.
+9. **Data services.** `compose_deploy_data_services` are started with `up --detach --wait`, when given, after
+   the project's containers left by a failed start are made again (see
+   [Containers a failed start left behind](#containers-a-failed-start-left-behind)).
 10. **Migrate.** `docker compose run --rm --no-deps` runs the migrate command once, with the new image, while the old
     version still serves. Skipped when going back.
 11. **Hook `after_migrate`.** Skipped when going back.
-12. **Start.** `compose_deploy_services` are started with `up --detach --wait --wait-timeout`, and compose waits
-    until they run and report healthy.
+12. **Start.** The containers left by a failed start are made again, as in step 9. Then `compose_deploy_services`
+    are started with `up --detach --wait --wait-timeout`, and compose waits until they run and report healthy.
 13. **Hook `switch_traffic`.**
 14. **Health.** Each of `compose_deploy_health_urls` is checked from the controller until it answers 200.
 15. **Hook `after_healthy`.**
@@ -39,7 +41,31 @@ Tested with ansible-core 2.22.0, Docker 29 and Compose 5.0.1. The Compose plugin
 
 Every compose command runs in the deploy folder with `-p <compose_deploy_project_name>` and a `-f` for each of
 `compose_deploy_compose_files`. Nothing is pulled or built when starting (`--pull never --no-build`), and no
-service outside the lists is started, stopped or removed.
+service outside the lists is started, stopped or removed. The one exception is a container that was created
+but never started, which is made again whatever its service, as described below.
+
+## Containers a failed start left behind
+
+When Docker cannot start a container, for example because another process holds one of its ports, compose
+leaves the container created but not started, and the deploy fails. Once the port is free, the next `up`
+would start that same container, and Docker would run it without publishing any of its ports: it looks
+healthy, but nothing reaches it.
+
+So before each start step (the data services and the services, when deploying and when going back), the
+role lists the project's containers that were created but never started, leaving out those of one off
+`run` commands, and makes them again before compose starts anything:
+
+- When all of a service's containers are in that state, the role runs `up --no-start --force-recreate
+  --no-deps` for the service. Compose makes the containers again from the old ones, so their anonymous
+  volumes, and the data in them, are kept. The task names the containers, such as `Make again, keeping
+  their volumes, shop-nginx-1`.
+- When a service also has a container that did start, such as another replica, making the service again
+  would stop that one too. So only its containers that never started are removed with `docker rm`, one
+  task line each, and compose creates them anew. Their anonymous volumes are not deleted.
+- A container of a service that is no longer in the compose files is left alone, as compose leaves it.
+
+Containers in any other state are never touched. These tasks report a change only when they made or
+removed a container.
 
 ## When a deploy fails
 
@@ -54,7 +80,8 @@ If any step from 3 on fails, the role:
 5. fails, naming the step that failed and why.
 
 Nothing is rolled back automatically. The containers stay as the failed step left them. Fix the problem and deploy
-again, or go back.
+again, or go back. A container that could not start is made again by that next deploy (see
+[Containers a failed start left behind](#containers-a-failed-start-left-behind)).
 
 If the lock is held, the deploy stops at step 2, says who holds the lock, and changes nothing. **The lock is never
 removed automatically.** When no deploy is running, for example after a build server lost its connection, remove it

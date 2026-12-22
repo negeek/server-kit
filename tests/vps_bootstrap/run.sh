@@ -94,6 +94,19 @@ done
 mkdir -p "$WORK/collections/ansible_collections/negeek"
 ln -s "$ROOT" "$WORK/collections/ansible_collections/negeek/server_kit"
 
+# The key checks run on the controller only, so they need no server.
+echo "== Public keys"
+echo "all: {hosts: {localhost: {ansible_connection: local, ansible_python_interpreter: '{{ ansible_playbook_python }}'}}}" \
+    >"$WORK/local.yml"
+KEYS_LOG="$WORK/logs/public-keys.log"
+if (cd "$WORK" && ANSIBLE_COLLECTIONS_PATH="$WORK/collections" ANSIBLE_NOCOLOR=1 \
+    "${ANSIBLE_PLAYBOOK[@]}" -i "$WORK/local.yml" "$HERE/keys.yml") >"$KEYS_LOG" 2>&1; then
+    while read -r line; do pass "$line"; done < <(sed -n 's/^ *"msg": "\(.*\)"$/\1/p' "$KEYS_LOG")
+else
+    fail "the public key cases. Log: $KEYS_LOG"
+    grep -E 'Expected|ERROR' "$KEYS_LOG" | tail -n 20
+fi
+
 echo "== Start the test server"
 docker run --detach --name "$NAME" --privileged --cgroupns=private \
     --tmpfs /run --tmpfs /run/lock --volume /var/lib/docker --volume /var/lib/containerd \
@@ -143,6 +156,12 @@ check "the server offers password logins at first" bash -c "[[ '$(offered_method
 
 play "missing input" fail missing_input.yml
 check "a missing required variable is named" log_has "missing input" "vps_bootstrap_deploy_keys"
+
+play "placeholder operator key" fail converge.yml -e "vps_bootstrap_operator_key='ssh-ed25519 REPLACE_WITH_YOUR_PUBLIC_KEY'"
+check "the placeholder key is refused by name" \
+    log_has "placeholder operator key" "vps_bootstrap_operator_key is not a well formed OpenSSH public key"
+check "root's keys were not changed" on_server "! grep -q REPLACE_WITH_YOUR_PUBLIC_KEY /root/.ssh/authorized_keys"
+check "nothing was installed or created" bash -c "! docker exec $NAME test -e /usr/bin/docker && ! docker exec $NAME id deploy"
 
 play "too old Ubuntu" fail converge.yml -e vps_bootstrap_min_ubuntu=99.04
 check "the Ubuntu check explains itself" log_has "too old Ubuntu" "supports Ubuntu 99.04 or newer"

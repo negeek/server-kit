@@ -41,21 +41,21 @@
 - name: Check the input
   ansible.builtin.assert:
     that:
-      - vps_bootstrap_operator_key is match('^(ssh-|ecdsa-|sk-)')
       - vps_bootstrap_deploy_keys | length > 0
-      - vps_bootstrap_deploy_keys | reject('match', '^(ssh-|ecdsa-|sk-)') | list | length == 0
       - vps_bootstrap_deploy_user not in ['root', vps_bootstrap__login_user]
       - vps_bootstrap_app_dirs | map(attribute='path') | reject('match', '^/') | list | length == 0
       - vps_bootstrap_networks | reject('match', '^[a-zA-Z0-9][a-zA-Z0-9_.-]*$') | list | length == 0
       - vps_bootstrap_firewall_ports | map('string') | reject('match', '^[0-9]+(/(tcp|udp))?$') | list | length == 0
       - vps_bootstrap_firewall_rollback_minutes | int > 0
     fail_msg: >-
-      Check the input: the operator key and every deploy key must be public keys (starting with ssh-, ecdsa-
-      or sk-); the deploy user must not be root or the user Ansible logs in as ({{ vps_bootstrap__login_user }});
-      app folders must be absolute paths; network names may hold letters, digits, dots, dashes and
-      underscores; firewall ports are a number, optionally followed by /tcp or /udp; the rollback timer
-      must be at least one minute.
+      Check the input: give at least one deploy key; the deploy user must not be root or the user Ansible
+      logs in as ({{ vps_bootstrap__login_user }}); app folders must be absolute paths; network names may hold
+      letters, digits, dots, dashes and underscores; firewall ports are a number, optionally followed by /tcp
+      or /udp; the rollback timer must be at least one minute.
     quiet: true
+
+- name: Check the operator key and the deploy keys are well formed public keys
+  ansible.builtin.include_tasks: check_keys.yml
 
 - name: Refuse a root login setting that would lock this run out
   ansible.builtin.assert:

@@ -1,0 +1,70 @@
+---
+# Every public key must be one OpenSSH can use: a known key type, then the key itself in base64, which
+# names the same type inside it, then an optional comment. This stops a placeholder left in an inventory,
+# or a key cut short when copied, before anything changes on the server. A refused key is named by its
+# variable and place, and never printed.
+
+- name: List the public keys to check, by their variable and place
+  ansible.builtin.set_fact:
+    vps_bootstrap__public_keys: >-
+      {{ dict((['vps_bootstrap_operator_key']
+               + (range(1, vps_bootstrap_deploy_keys | length + 1) | map('string')
+                  | map('regex_replace', '^', 'key ') | map('regex_replace', '$', ' of vps_bootstrap_deploy_keys')
+                  | list))
+              | zip([vps_bootstrap_operator_key] + vps_bootstrap_deploy_keys)) }}
+    vps_bootstrap__key_problems: []
+
+# ssh-keygen reads a key as OpenSSH will, so it also finds a key cut short or damaged inside.
+- name: Read each public key with ssh-keygen on the controller
+  ansible.builtin.command:
+    argv: [ssh-keygen, -l, -f, "-"]
+    stdin: "{{ item.value }}"
+  loop: "{{ vps_bootstrap__public_keys | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  delegate_to: localhost
+  become: false
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  register: vps_bootstrap__key_reads
+
+# Only the names and the problems are kept, so the output never shows a key.
+- name: Find what is wrong with each public key
+  ansible.builtin.set_fact:
+    vps_bootstrap__key_problems: >-
+      {{ vps_bootstrap__key_problems
+         + ([item.item.key ~ ' is not a well formed OpenSSH public key: ' ~ vps_bootstrap__key_problem ~ '.']
+            if vps_bootstrap__key_problem | length > 0 else []) }}
+  loop: "{{ vps_bootstrap__key_reads.results }}"
+  loop_control:
+    label: "{{ item.item.key }}"
+  vars:
+    vps_bootstrap__key_fields: "{{ item.item.value | string | split }}"
+    vps_bootstrap__key_type: "{{ vps_bootstrap__key_fields[0] | default('') }}"
+    vps_bootstrap__key_body: "{{ vps_bootstrap__key_fields[1] | default('') }}"
+    # The key itself starts with its type: four bytes giving the length of the type's name, then the name.
+    vps_bootstrap__key_start: "{{ '%c%c%c%c' | format(0, 0, 0, vps_bootstrap__key_type | length) ~ vps_bootstrap__key_type }}"
+    vps_bootstrap__key_problem: >-
+      {{ 'it is empty'
+           if vps_bootstrap__key_fields | length == 0
+         else ('it does not start with a known key type, which is one of ' ~ vps_bootstrap__key_types | join(', '))
+           if vps_bootstrap__key_type not in vps_bootstrap__key_types
+         else ('it has nothing after the key type ' ~ vps_bootstrap__key_type)
+           if vps_bootstrap__key_body | length == 0
+         else ('the key after ' ~ vps_bootstrap__key_type ~ ' holds characters base64 never uses, as a placeholder does')
+           if vps_bootstrap__key_body is not match('^[A-Za-z0-9+/]+={0,2}$')
+         else ('the key after ' ~ vps_bootstrap__key_type ~ ' is cut short: its length is not a multiple of 4')
+           if vps_bootstrap__key_body | length % 4 != 0
+         else ('the key itself is not of the type written before it, ' ~ vps_bootstrap__key_type)
+           if not (vps_bootstrap__key_body | b64decode(encoding='latin-1')).startswith(vps_bootstrap__key_start)
+         else 'OpenSSH cannot read it, so it is cut short or damaged'
+           if item.rc != 0
+         else '' }}
+
+- name: Refuse a public key that is not well formed
+  ansible.builtin.assert:
+    that:
+      - vps_bootstrap__key_problems | length == 0
+    fail_msg: "{{ vps_bootstrap__key_problems | join(' ') }}"
+    quiet: true

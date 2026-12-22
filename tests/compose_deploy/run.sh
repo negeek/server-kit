@@ -46,9 +46,12 @@ cleanup() {
     set +e
     echo
     echo "== Cleaning up"
+    note_volumes
     docker compose -p "$PROJECT" down --volumes --remove-orphans >/dev/null 2>&1
     docker compose -p "$OPEN_PROJECT" down --volumes --remove-orphans >/dev/null 2>&1
-    docker rm --force --volumes skt-registry-auth skt-registry-open >/dev/null 2>&1
+    # An anonymous volume a container got from the one it replaced outlives "down --volumes".
+    [ -f "$WORK/volumes.log" ] && sort -u "$WORK/volumes.log" | xargs -r docker volume rm >/dev/null 2>&1
+    docker rm --force --volumes skt-registry-auth skt-registry-open skt-port-holder >/dev/null 2>&1
     docker image ls --quiet --filter "label=server-kit.test" | sort -u | xargs -r docker rmi --force >/dev/null 2>&1
     docker rmi --force skt-decoy-labelled:1 skt-decoy-plain:1 >/dev/null 2>&1
     docker image ls --format '{{.Repository}}:{{.Tag}}' | grep -E "^(${AUTH_REG}|${OPEN_REG})/" \
@@ -77,6 +80,13 @@ record() { python3 -c "import json,sys; print(json.load(open(sys.argv[1]))$2)" "
 no_throwaway_left() { [ "$(compgen -G "$THROWAWAY_GLOB" | wc -l || true)" = "$THROWAWAY_BEFORE" ]; }
 in_log() { grep -q -- "$2" "$WORK/logs/$1.log"; }
 
+# Notes the volumes the toy project's containers use, so the clean up can remove them.
+note_volumes() {
+    docker ps --all --quiet --filter "label=com.docker.compose.project=$PROJECT" \
+        | xargs -r docker inspect --format '{{range .Mounts}}{{if eq .Type "volume"}}{{println .Name}}{{end}}{{end}}' \
+        >>"$WORK/volumes.log" 2>/dev/null || true
+}
+
 # Runs the test playbook. The first argument names the run, the rest are passed to ansible-playbook.
 deploy() {
     local run=$1; shift
@@ -89,6 +99,7 @@ deploy() {
     else
         echo 1
     fi
+    note_volumes
 }
 
 echo "== Setting up in $WORK"
@@ -363,6 +374,39 @@ check "no app.env was written" [ ! -e "$WORK/open-deploy/app.env" ]
 check "the release is recorded without an env file" \
     [ "$(python3 -c "import json; print(json.load(open('$WORK/open-deploy/.releases/current'))['env_copy'])")" = "" ]
 check "the first project is untouched" served "$APP_PORT" v2
+
+echo "== 10. A container left created by a failed start is made again"
+# The app moves to a port another container holds, so its new container is created but cannot start.
+# Started again as it is, Docker would run it without publishing the port.
+TAKEN_PORT=18082
+moved() {
+    printf '{"compose_deploy_compose_vars": {"RUN_USER": "%s", "APP_PORT": "%s"}, "compose_deploy_health_urls": ["%s"]}' \
+        "$(id -u):$(id -g)" "$TAKEN_PORT" "http://127.0.0.1:$TAKEN_PORT/health"
+}
+state_of() { docker inspect --format '{{.State.Status}}' "$1"; }
+docker exec --user 0 "$PROJECT-app-1" sh -c 'echo kept > /keep/marker'
+DATA_STARTED=$(docker inspect --format '{{.State.StartedAt}}' "$PROJECT-data-1")
+docker run -d --name skt-port-holder -p "127.0.0.1:$TAKEN_PORT:8080" "$BUSYBOX" sleep 600 >/dev/null
+rc=$(deploy port-taken -e "@$WORK/common.yml" -e "$(images "$APP_V2")" -e "compose_deploy_env_src=$WORK/app-two.env.vault" \
+    -e "$(moved)")
+check "the deploy fails" [ "$rc" = 1 ]
+check "it says the port is taken" in_log port-taken "port is already allocated"
+check "the app's new container is left created" [ "$(state_of "$PROJECT-app-1")" = created ]
+docker rm --force skt-port-holder >/dev/null
+rc=$(deploy port-free -e "@$WORK/common.yml" -e "$(images "$APP_V2")" -e "compose_deploy_env_src=$WORK/app-two.env.vault" \
+    -e "$(moved)")
+check "the next deploy succeeds" [ "$rc" = 0 ]
+check "it names the container it made again" status_of port-free "Make again, keeping their volumes, $PROJECT-app-1" changed
+check "it removed no container" status_of port-free "Remove the containers that never started.*" skipping
+check "the app answers on its port" served "$TAKEN_PORT" v2
+check "the data in the app's anonymous volume is kept" [ "$(docker exec "$PROJECT-app-1" cat /keep/marker)" = kept ]
+check "the data service, which was running, was not touched" \
+    [ "$(docker inspect --format '{{.State.StartedAt}}' "$PROJECT-data-1")" = "$DATA_STARTED" ]
+rc=$(deploy port-again -e "@$WORK/common.yml" -e "$(images "$APP_V2")" -e "compose_deploy_env_src=$WORK/app-two.env.vault" \
+    -e "$(moved)")
+check "a deploy with nothing left created makes nothing again" \
+    status_of port-again "Make again, keeping their volumes.*" skipping
+check "and the app is left running" status_of port-again "Start and wait for app" ok
 
 echo
 echo "Passed: $PASSED. Failed: $FAILED. Logs of each run were in $WORK/logs."

@@ -20,6 +20,8 @@ services:
       - "127.0.0.1:${APP_PORT:?}:8080"
     volumes:
       - ./state:/state
+      # An anonymous volume, whose data must survive the container being made again.
+      - /keep
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health"]
       interval: 1s

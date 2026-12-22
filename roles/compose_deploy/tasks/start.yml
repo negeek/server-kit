@@ -6,6 +6,78 @@
   ansible.builtin.set_fact:
     compose_deploy__containers_touched: true
 
+# A container whose start failed, for example because another process held its port, stays created.
+# Compose later starts that same container, and Docker then runs it without publishing its ports. So the
+# project's containers that were created but never started are made again first. Containers in any other
+# state, and the containers of one off runs, are left alone.
+- name: List the project's containers and their state
+  ansible.builtin.command:
+    argv:
+      - docker
+      - ps
+      - --all
+      - --no-trunc
+      - --filter
+      - label=com.docker.compose.project={{ compose_deploy_project_name }}
+      - --filter
+      - label=com.docker.compose.oneoff=False
+      - --format
+      # Docker's own template, kept raw so Ansible passes it as it is.
+      - '{% raw %}{{.ID}} {{.State}} {{.Label "com.docker.compose.service"}} {{.Names}}{% endraw %}'
+  register: compose_deploy__project_ps
+  changed_when: false
+
+- name: Find the containers that were created but never started
+  ansible.builtin.set_fact:
+    # Each is [id, state, service, name].
+    compose_deploy__containers_now: "{{ compose_deploy__project_ps.stdout_lines | map('split') | list }}"
+    compose_deploy__never_started: >-
+      {{ compose_deploy__project_ps.stdout_lines | map('split') | selectattr('1', 'eq', 'created') | list }}
+
+- name: Make again the containers that never started
+  when: compose_deploy__never_started | length > 0
+  block:
+    - name: List the services of the compose files
+      ansible.builtin.command:
+        argv: "{{ compose_deploy__compose + ['config', '--services'] }}"
+        chdir: "{{ compose_deploy_path }}"
+      register: compose_deploy__known_services
+      changed_when: false
+
+    # Compose makes a service's containers again from the old ones, so their anonymous volumes, and the data
+    # in them, are kept. A service that also has a container in another state, a replica that did start,
+    # would lose that one too, so for such a service only the containers that never started are removed.
+    # A container of a service no longer in the compose files is left alone, as compose leaves it.
+    - name: Choose how to make each container again
+      ansible.builtin.set_fact:
+        compose_deploy__recreate: >-
+          {{ compose_deploy__never_started | selectattr('2', 'in', compose_deploy__known_services.stdout_lines)
+             | rejectattr('2', 'in', compose_deploy__other_services) | list }}
+        compose_deploy__remove: >-
+          {{ compose_deploy__never_started | selectattr('2', 'in', compose_deploy__known_services.stdout_lines)
+             | selectattr('2', 'in', compose_deploy__other_services) | list }}
+      vars:
+        compose_deploy__other_services: >-
+          {{ compose_deploy__containers_now | rejectattr('1', 'eq', 'created') | map(attribute='2') | unique | list }}
+
+    - name: Make again, keeping their volumes, {{ compose_deploy__recreate | map(attribute='3') | join(', ') }}
+      ansible.builtin.command:
+        argv: >-
+          {{ compose_deploy__compose
+             + ['up', '--no-start', '--force-recreate', '--no-deps', '--no-build', '--pull', 'never']
+             + (compose_deploy__recreate | map(attribute='2') | unique | list) }}
+        chdir: "{{ compose_deploy_path }}"
+      changed_when: true
+      when: compose_deploy__recreate | length > 0
+
+    - name: Remove the containers that never started beside a replica that did
+      ansible.builtin.command:
+        argv: [docker, rm, "{{ item.0 }}"]
+      loop: "{{ compose_deploy__remove }}"
+      loop_control:
+        label: "{{ item.3 }}"
+      changed_when: true
+
 - name: Start and wait for {{ compose_deploy__start | join(', ') }}
   ansible.builtin.command:
     argv: >-

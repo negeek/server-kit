@@ -1,0 +1,78 @@
+---
+# Checks how vps_bootstrap judges the operator and deploy keys, on this machine only: no server is needed.
+# run.sh runs it first. Each case runs the role's key checks and expects them to accept the keys, or to
+# refuse them with a message that names the key and what is wrong, without printing the key.
+- name: Check that well formed public keys are accepted and the rest refused
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Make a folder for the test keys
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: .server-kit-keys
+      register: test_keys_dir
+
+    - name: Test the key checks, then remove the test keys
+      block:
+        - name: Make an ed25519 key and an rsa key
+          ansible.builtin.command:
+            argv: [ssh-keygen, -q, -t, "{{ item }}", -N, "", -C, test key, -f, "{{ test_keys_dir.path }}/{{ item }}"]
+            creates: "{{ test_keys_dir.path }}/{{ item }}.pub"
+          loop: [ed25519, rsa]
+
+        - name: Read the test keys
+          ansible.builtin.set_fact:
+            test_ed25519: "{{ lookup('ansible.builtin.file', test_keys_dir.path ~ '/ed25519.pub') }}"
+            test_rsa: "{{ lookup('ansible.builtin.file', test_keys_dir.path ~ '/rsa.pub') }}"
+
+        - name: Run each case
+          ansible.builtin.include_tasks: keys_case.yml
+          loop:
+            - name: a valid ed25519 key
+              operator: "{{ test_ed25519 }}"
+              deploy: ["{{ test_ed25519 }}"]
+              refused: ""
+            - name: a valid rsa key
+              operator: "{{ test_rsa }}"
+              deploy: ["{{ test_rsa }}"]
+              refused: ""
+            - name: the placeholder of an example inventory
+              operator: ssh-ed25519 REPLACE_WITH_YOUR_PUBLIC_KEY
+              deploy: ["{{ test_ed25519 }}"]
+              refused: vps_bootstrap_operator_key is not a well formed OpenSSH public key
+              reason: holds characters base64 never uses
+            - name: a key cut short at a group of 4 characters
+              operator: "{{ test_ed25519 }}"
+              deploy: ["{{ test_ed25519 }}", "ssh-rsa {{ (test_rsa.split()[1])[:200] }}"]
+              refused: key 2 of vps_bootstrap_deploy_keys is not a well formed OpenSSH public key
+              reason: OpenSSH cannot read it, so it is cut short or damaged
+            - name: a key cut short inside a group of 4 characters
+              operator: "{{ test_ed25519 }}"
+              deploy: ["ssh-ed25519 {{ (test_ed25519.split()[1])[:41] }}"]
+              refused: key 1 of vps_bootstrap_deploy_keys is not a well formed OpenSSH public key
+              reason: its length is not a multiple of 4
+            - name: an ed25519 key labelled as rsa
+              operator: "ssh-rsa {{ test_ed25519.split()[1] }}"
+              deploy: ["{{ test_ed25519 }}"]
+              refused: vps_bootstrap_operator_key is not a well formed OpenSSH public key
+              reason: the key itself is not of the type written before it, ssh-rsa
+            - name: an empty key
+              operator: "{{ test_ed25519 }}"
+              deploy: [""]
+              refused: key 1 of vps_bootstrap_deploy_keys is not a well formed OpenSSH public key
+              reason: it is empty
+            - name: an unknown key type
+              operator: "ssh-dss {{ test_ed25519.split()[1] }}"
+              deploy: ["{{ test_ed25519 }}"]
+              refused: vps_bootstrap_operator_key is not a well formed OpenSSH public key
+              reason: it does not start with a known key type
+          loop_control:
+            loop_var: test_case
+            label: "{{ test_case.name }}"
+
+      always:
+        - name: Remove the test keys
+          ansible.builtin.file:
+            path: "{{ test_keys_dir.path }}"
+            state: absent

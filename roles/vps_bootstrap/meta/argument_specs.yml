@@ -28,7 +28,9 @@ argument_specs:
         type: list
         elements: str
         required: true
-        description: Public keys allowed to log in as the deploy user. Keys are only added, never removed.
+        description:
+          - Public keys allowed to log in as the deploy user. Keys are only added, never removed.
+          - Each must be a well formed OpenSSH public key, or the role stops before changing anything.
       vps_bootstrap_app_dirs:
         type: list
         elements: dict
@@ -46,7 +48,9 @@ argument_specs:
       vps_bootstrap_operator_key:
         type: str
         required: true
-        description: The owner's public key, added to the user Ansible logs in as.
+        description:
+          - The owner's public key, added to the user Ansible logs in as.
+          - It must be a well formed OpenSSH public key, or the role stops before changing anything.
       vps_bootstrap_operator_identity_file:
         type: str
         required: true
